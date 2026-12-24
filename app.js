@@ -55,6 +55,7 @@ const state = {
   lastCsvName: '',
   pdfDownloaded: false,
   csvDownloaded: false,
+  isPresanitizedImport: false,
   renderToken: 0,
 };
 
@@ -302,6 +303,58 @@ function renderMathIn(el) {
   } catch {
     // Graceful fallback: keep raw text untouched
   }
+}
+
+let katexRetryBound = false;
+
+function scheduleKatexRetryForRubric() {
+  if (katexRetryBound) return;
+  katexRetryBound = true;
+  window.addEventListener(
+    'load',
+    () => {
+      document.querySelectorAll('.rubric-math-preview[data-raw-math]').forEach((el) => {
+        renderRubricMathPreview(el, el.getAttribute('data-raw-math') || '');
+      });
+    },
+    { once: true },
+  );
+}
+
+function renderRubricMathPreview(el, rawText) {
+  if (!el) return;
+  const trimmed = String(rawText ?? '').trim();
+  el.setAttribute('data-raw-math', trimmed);
+  if (!trimmed) {
+    el.textContent = '—';
+    return;
+  }
+
+  const hasDelimiters = /(\$\$|\$|\\\(|\\\[)/.test(trimmed);
+  const hasBareEnv = trimmed.includes('\\begin{');
+
+  if (hasDelimiters || hasBareEnv) {
+    el.textContent = hasBareEnv && !hasDelimiters ? wrapBareLatexEnvs(trimmed) : trimmed;
+    if (typeof window.renderMathInElement === 'function') {
+      renderMathIn(el);
+    } else {
+      scheduleKatexRetryForRubric();
+    }
+    return;
+  }
+
+  if (window.katex && typeof window.katex.render === 'function') {
+    try {
+      window.katex.render(trimmed, el, { throwOnError: false, displayMode: false });
+      return;
+    } catch {
+      // Fall back to plain text below
+    }
+  } else {
+    scheduleKatexRetryForRubric();
+  }
+
+  el.textContent = trimmed;
 }
 
 function clamp01(value) {
@@ -1417,6 +1470,9 @@ async function runSanitization() {
     state.lastCsvUrl = URL.createObjectURL(state.lastCsvBlob);
     state.pdfDownloaded = false;
     state.csvDownloaded = false;
+    state.isPresanitizedImport = false;
+    els.downloadPdfBtn.disabled = false;
+    els.downloadCsvBtn.disabled = false;
 
     liveState.sanitizedPages = anonymizedPagesForOcr;
     liveState.ocrPages = [];
@@ -1432,6 +1488,8 @@ async function runSanitization() {
       `Names hidden! ${totalPages} anonymized page${totalPages === 1 ? '' : 's'} ready (${chunkCount} student${chunkCount === 1 ? '' : 's'}).`;
 
     setProgress(totalPages, totalPages, `Done! ${totalPages} anonymized page${totalPages === 1 ? '' : 's'} ready.`);
+    els.downloadPdfBtn.textContent = 'Download Sanitized PDF';
+    els.downloadCsvBtn.textContent = 'Download Lookup CSV';
     updateDownloadStepUI();
     els.doneBanner.classList.remove('hidden');
     els.ocrRunBtn.focus();
@@ -3510,10 +3568,10 @@ function extractExpectedAnswerFromCheckpoints(obj) {
 
 const rawRubricMetaMap = new WeakMap();
 
-function normalizeRubricProblem(raw, idx) {
+function normalizeRubricProblem(raw, idx, explicitKey) {
   const obj = raw && typeof raw === 'object' ? { ...raw } : {};
   const rawKeys = new Set(Object.keys(obj));
-  const problemId = String(obj.problem_id ?? obj.id ?? idx + 1);
+  const problemId = String(explicitKey ?? obj.problem_id ?? obj.id ?? idx + 1);
   const modeRaw = String(obj.grading_mode ?? obj.mode ?? 'cas').toLowerCase();
   const gradingMode = modeRaw === 'manual_review' || modeRaw === 'manual' ? 'manual_review' : 'cas';
   const promptVal =
@@ -3563,12 +3621,32 @@ function buildApiRubricPayload(rubricState = liveState.rubric) {
 
     // Start from the original raw backend ProblemRubric so valid fields like
     // checkpoints, table_targets, numeric_tolerance, unit_penalty_ratio stay verbatim.
-    // Strip UI-only synthetic keys that were not in the backend schema (extra="forbid").
-    const uiOnlyKeys = ['prompt', 'expected_answer', 'points', 'label', 'grading_mode', 'problem_id', 'id', 'max_points', 'prompt_text'];
-    for (const k of uiOnlyKeys) {
-      if (!rawKeys.has(k)) {
-        delete base[k];
-      }
+    // ALWAYS strip forbidden extra keys (problem_id, UI-only aliases) because
+    // ProblemRubric enforces extra="forbid" in api/main.py.
+    const alwaysForbiddenKeys = [
+      'problem_id',
+      'id',
+      'prompt',
+      'expected_answer',
+      'points',
+      'label',
+      'grading_mode',
+      'max_points',
+      'prompt_text',
+      'problem_statement',
+      'description',
+      'title',
+      'question',
+      'target_latex',
+      'answer_latex',
+      'final_answer',
+      'expected_latex',
+      'answer',
+      'tolerance',
+      'mode',
+    ];
+    for (const k of alwaysForbiddenKeys) {
+      delete base[k];
     }
 
     // Write canonical required Pydantic fields with latest teacher edits
@@ -3576,11 +3654,6 @@ function buildApiRubricPayload(rubricState = liveState.rubric) {
     base.canonical_latex = String(p.expected_answer ?? base.canonical_latex ?? '').trim();
     const parsedPts = Number(p.points ?? base.total_points ?? 1);
     base.total_points = Number.isFinite(parsedPts) ? parsedPts : 1;
-
-    // Update optional numeric/mode fields ONLY if they already exist in the raw schema
-    if (rawKeys.has('problem_id')) {
-      base.problem_id = key;
-    }
     if (rawKeys.has('numeric_tolerance')) {
       const n = Number(p.numeric_tolerance);
       if (Number.isFinite(n)) base.numeric_tolerance = n;
@@ -3630,9 +3703,10 @@ function normalizeRubricData(raw) {
     return { problems: raw.map((p, idx) => normalizeRubricProblem(p, idx)) };
   }
   if (raw.rubrics && typeof raw.rubrics === 'object' && !Array.isArray(raw.rubrics)) {
-    const entries = Object.entries(raw.rubrics).map(([k, v], idx) =>
-      normalizeRubricProblem({ problem_id: k, ...(v && typeof v === 'object' ? v : {}) }, idx),
-    );
+    const entries = Object.entries(raw.rubrics).map(([k, v], idx) => {
+      const obj = v && typeof v === 'object' ? v : {};
+      return normalizeRubricProblem(obj, idx, k);
+    });
     return { problems: entries };
   }
   if (Array.isArray(raw.problems)) {
@@ -3787,12 +3861,10 @@ function renderRubricEditor() {
     ansInput.value = prob.expected_answer ?? '';
     const ansPreview = document.createElement('div');
     ansPreview.className = 'rubric-math-preview';
-    ansPreview.textContent = prob.expected_answer || '—';
-    renderMathIn(ansPreview);
+    renderRubricMathPreview(ansPreview, prob.expected_answer);
     ansInput.addEventListener('input', () => {
       prob.expected_answer = ansInput.value;
-      ansPreview.textContent = ansInput.value || '—';
-      renderMathIn(ansPreview);
+      renderRubricMathPreview(ansPreview, ansInput.value);
       syncRawRubricTextarea();
     });
 
@@ -4324,8 +4396,19 @@ async function handlePresanitizedPdfSelected(file) {
       // Non-fatal if Step 3 preview isn't ready yet
     }
 
+    state.isPresanitizedImport = true;
     els.pdfOutName.textContent = file.name;
     els.csvOutName.textContent = `lookup_${state.fileStem}.csv`;
+    // Harmonize both download cards cleanly for pre-sanitized import mode
+    els.stepPdfCard.classList.remove('is-active', 'is-done');
+    els.stepCsvCard.classList.remove('is-active', 'is-done');
+    els.pdfStepStatus.textContent = 'Already sanitized';
+    els.csvStepStatus.textContent = 'Not needed';
+    els.downloadPdfBtn.disabled = true;
+    els.downloadCsvBtn.disabled = true;
+    els.downloadPdfBtn.textContent = 'Already Sanitized';
+    els.downloadCsvBtn.textContent = 'Use Existing Lookup CSV';
+    els.bothDownloadedNote.classList.add('hidden');
     els.doneSummary.textContent =
       `Loaded! ${totalPages} pre-sanitized page${totalPages === 1 ? '' : 's'} ready to send to Tally.`;
     els.doneBanner.classList.remove('hidden');
