@@ -87,21 +87,24 @@ const fbState = {
 };
 
 const els = {
-  // Tabs & API Settings
-  apiSettingsToggle: document.getElementById('api-settings-toggle'),
-  apiSettingsBar: document.getElementById('api-settings-bar'),
+  // Advanced Drawer, Tally Toggle & 3-Step Wizard
+  advancedToggle: document.getElementById('advanced-toggle'),
+  advancedDrawer: document.getElementById('advanced-drawer'),
+  tallyMount: document.getElementById('tally-companion-mount'),
+  tallyVisibleToggle: document.getElementById('tally-visible-toggle'),
+
   apiBaseUrl: document.getElementById('api-base-url'),
   apiAccessKey: document.getElementById('api-access-key'),
   apiKeyClearBtn: document.getElementById('api-key-clear-btn'),
   apiTestBtn: document.getElementById('api-test-btn'),
   apiStatusPill: document.getElementById('api-status-pill'),
 
-  tabBtnRedact: document.getElementById('tab-btn-redact'),
-  tabBtnFeedback: document.getElementById('tab-btn-feedback'),
-  tabBtnReview: document.getElementById('tab-btn-review'),
-  panelRedact: document.getElementById('panel-redact'),
-  panelFeedback: document.getElementById('panel-feedback'),
+  stepBtn1: document.getElementById('step-btn-1'),
+  stepBtn2: document.getElementById('step-btn-2'),
+  stepBtn3: document.getElementById('step-btn-3'),
+  panelHide: document.getElementById('panel-hide'),
   panelReview: document.getElementById('panel-review'),
+  panelDownload: document.getElementById('panel-download'),
 
   missingBanner: document.getElementById('missing-libs-banner'),
   missingList: document.getElementById('missing-libs-list'),
@@ -202,6 +205,9 @@ const els = {
   rcImportStateInput: document.getElementById('rc-import-state-input'),
   rcAutosaveStatus: document.getElementById('rc-autosave-status'),
   rcError: document.getElementById('rc-error'),
+  rcProgressSummary: document.getElementById('rc-progress-summary'),
+  rcProgressBarWrap: document.getElementById('rc-progress-bar-wrap'),
+  rcProgressFill: document.getElementById('rc-progress-fill'),
   rcProblemEmpty: document.getElementById('rc-problem-empty'),
   rcProblemPills: document.getElementById('rc-problem-pills'),
   rcClustersEmpty: document.getElementById('rc-clusters-empty'),
@@ -211,6 +217,30 @@ const els = {
   rcApplyStatus: document.getElementById('rc-apply-status'),
   rcApplyStatusText: document.getElementById('rc-apply-status-text'),
 };
+
+
+function tallySet(nextState, optionalLine) {
+  if (window.TallyCompanion && typeof window.TallyCompanion.setState === 'function') {
+    window.TallyCompanion.setState(nextState, optionalLine);
+  }
+}
+
+function renderMathIn(el) {
+  if (!el || typeof window.renderMathInElement !== 'function') return;
+  try {
+    window.renderMathInElement(el, {
+      delimiters: [
+        { left: '$$', right: '$$', display: true },
+        { left: '$', right: '$', display: false },
+        { left: '\\(', right: '\\)', display: false },
+        { left: '\\[', right: '\\]', display: true },
+      ],
+      throwOnError: false,
+    });
+  } catch {
+    // Graceful fallback: keep raw text untouched
+  }
+}
 
 function clamp01(value) {
   return Math.max(0, Math.min(1, value));
@@ -268,21 +298,21 @@ function formatBoxCoords(box) {
 
 function switchTab(tab) {
   state.activeTab = tab;
-  const isRedact = tab === 'redact';
-  const isFeedback = tab === 'feedback';
+  const isHide = tab === 'redact' || tab === 'hide';
   const isReview = tab === 'review';
+  const isDownload = tab === 'feedback' || tab === 'download';
 
-  els.tabBtnRedact.classList.toggle('is-active', isRedact);
-  els.tabBtnRedact.setAttribute('aria-selected', String(isRedact));
-  els.panelRedact.classList.toggle('hidden', !isRedact);
+  els.stepBtn1.classList.toggle('is-active', isHide);
+  els.stepBtn1.setAttribute('aria-selected', String(isHide));
+  els.panelHide.classList.toggle('hidden', !isHide);
 
-  els.tabBtnFeedback.classList.toggle('is-active', isFeedback);
-  els.tabBtnFeedback.setAttribute('aria-selected', String(isFeedback));
-  els.panelFeedback.classList.toggle('hidden', !isFeedback);
-
-  els.tabBtnReview.classList.toggle('is-active', isReview);
-  els.tabBtnReview.setAttribute('aria-selected', String(isReview));
+  els.stepBtn2.classList.toggle('is-active', isReview);
+  els.stepBtn2.setAttribute('aria-selected', String(isReview));
   els.panelReview.classList.toggle('hidden', !isReview);
+
+  els.stepBtn3.classList.toggle('is-active', isDownload);
+  els.stepBtn3.setAttribute('aria-selected', String(isDownload));
+  els.panelDownload.classList.toggle('hidden', !isDownload);
 }
 
 // --- Page 1 auto-cloning helpers ---
@@ -1293,6 +1323,7 @@ async function runSanitization() {
     }
 
     setProgress(totalPages, totalPages, 'Finalizing files in memory…');
+    tallySet('focused', 'Wrapping up your anonymous PDF…');
 
     const pdfBytes = await outPdf.save({ updateFieldAppearances: false });
     state.lastPdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
@@ -1314,8 +1345,10 @@ async function runSanitization() {
     updateDownloadStepUI();
     els.doneBanner.classList.remove('hidden');
     els.downloadPdfBtn.focus();
+    tallySet('celebrate', 'Anonymous PDF ready! Download Step 1 and Step 2.');
   } catch (err) {
     showInlineError(els.sanitizeError, `Sanitization failed: ${err.message}`);
+    tallySet('oops', 'Hit a snag preparing that PDF — details below.');
   } finally {
     state.isProcessing = false;
     updateControls();
@@ -2118,8 +2151,10 @@ async function exportAnnotatedPdf() {
 
     els.fbDoneText.textContent = `Downloaded ${outName} (${total} page${total === 1 ? '' : 's'} stamped).`;
     els.fbDoneBanner.classList.remove('hidden');
+    tallySet('celebrate', 'Annotated PDF downloaded! Ready to hand back.');
   } catch (err) {
     showInlineError(els.fbError, `Failed to export annotated PDF: ${err.message}`);
+    tallySet('sad', 'Couldn’t finish stamping that PDF — see note below.');
   } finally {
     fbState.isExporting = false;
     updateFbControls();
@@ -2159,6 +2194,7 @@ const rcState = {
   // Normalized map: problemKey -> { key, problemLabel, clusters: [], assignments: [] }
   problemsMap: new Map(),
   activeProblemKey: null,
+  activeClusterIndex: 0,
   // Editable state persisted to localStorage / JSON export:
   // clusterEdits: { "<problemKey>::<clusterId>": { points: "", feedback: "" } }
   // studentOverrides: { "<problemKey>::<submissionId>": { points: "", note: "" } }
@@ -2208,6 +2244,7 @@ async function testApiConnection() {
   if (key) headers['X-Tally-Key'] = key;
 
   setApiStatus('Testing…', '');
+  tallySet('thinking', 'Checking the server connection…');
   els.apiTestBtn.disabled = true;
 
   try {
@@ -2232,8 +2269,10 @@ async function testApiConnection() {
     const authLabel = data.auth_enabled === true ? 'auth: on' : data.auth_enabled === false ? 'auth: off' : '';
     const summary = authLabel ? `OK · ${backends} · ${authLabel}` : `OK · ${backends}`;
     setApiStatus(summary, 'ok');
+    tallySet('happy', 'Connected! Everything looks healthy.');
   } catch (err) {
     setApiStatus(`Error: ${err.message}`, 'error');
+    tallySet('oops', 'Couldn’t reach that server — check the URL and key.');
   } finally {
     els.apiTestBtn.disabled = false;
   }
@@ -2353,16 +2392,55 @@ function updateRcButtons() {
   els.rcSendToFbBtn.disabled = !hasBoth;
 }
 
+function getClusterProgressStats() {
+  let totalGroups = 0;
+  let scoredGroups = 0;
+  let needsReadCount = 0;
+  for (const [key, prob] of rcState.problemsMap.entries()) {
+    for (const c of prob.clusters) {
+      const cid = String(c?.cluster_id ?? c?.id ?? 'unknown');
+      totalGroups += 1;
+      const edit = rcState.clusterEdits[getClusterEditKey(key, cid)];
+      if (edit && edit.points !== '') scoredGroups += 1;
+    }
+    for (const a of prob.assignments) {
+      if (String(a?.triage_flag ?? '').toUpperCase().includes('NEED')) {
+        needsReadCount += 1;
+      }
+    }
+  }
+  return { totalGroups, scoredGroups, left: Math.max(0, totalGroups - scoredGroups), needsReadCount };
+}
+
+function updateRcProgressUI() {
+  const { totalGroups, scoredGroups, left } = getClusterProgressStats();
+  if (totalGroups === 0) {
+    els.rcProgressBarWrap.classList.add('hidden');
+    els.rcProgressSummary.textContent = 'Load answer groups above to see your grading queue.';
+    return;
+  }
+  els.rcProgressBarWrap.classList.remove('hidden');
+  const pct = Math.round((scoredGroups / totalGroups) * 100);
+  els.rcProgressFill.style.width = `${pct}%`;
+  if (left === 0) {
+    els.rcProgressSummary.textContent = `All ${totalGroups} answer groups scored! Save and move to Step 3.`;
+  } else {
+    els.rcProgressSummary.textContent = `${scoredGroups} of ${totalGroups} groups scored (${left} left to go)`;
+  }
+}
+
 function renderRcProblemPills() {
   els.rcProblemPills.innerHTML = '';
   if (rcState.problemsMap.size === 0) {
     els.rcProblemEmpty.classList.remove('hidden');
+    updateRcProgressUI();
     return;
   }
   els.rcProblemEmpty.classList.add('hidden');
 
   if (!rcState.activeProblemKey || !rcState.problemsMap.has(rcState.activeProblemKey)) {
     rcState.activeProblemKey = Array.from(rcState.problemsMap.keys())[0];
+    rcState.activeClusterIndex = 0;
   }
 
   for (const [key, prob] of rcState.problemsMap.entries()) {
@@ -2382,16 +2460,51 @@ function renderRcProblemPills() {
 
     const meta = document.createElement('span');
     meta.className = 'rc-problem-pill-meta';
-    meta.textContent = `${total} total · ${clear} clear · ${needsRead} needs read`;
+    meta.textContent = needsRead > 0
+      ? `${total} papers · ${clear} ready · ${needsRead} double-check`
+      : `${total} papers · all clear`;
 
     btn.append(title, meta);
     btn.addEventListener('click', () => {
       rcState.activeProblemKey = key;
+      rcState.activeClusterIndex = 0;
       saveReviewStateToStorage();
       renderRcProblemPills();
       renderRcClusters();
     });
     els.rcProblemPills.appendChild(btn);
+  }
+  updateRcProgressUI();
+}
+
+function buildQuickScoreValues(inferredMax) {
+  if (inferredMax === null || !Number.isFinite(inferredMax) || inferredMax <= 0) {
+    return [0, 1, 2, 3];
+  }
+  if (inferredMax <= 5) {
+    const vals = [];
+    for (let v = 0; v <= inferredMax; v += inferredMax <= 2 ? 0.5 : 1) {
+      vals.push(Number(v.toFixed(2)));
+    }
+    if (vals[vals.length - 1] !== inferredMax) vals.push(inferredMax);
+    return vals;
+  }
+  return [0, Math.round(inferredMax * 0.5 * 2) / 2, inferredMax];
+}
+
+function triggerTallyForClusterScore(cluster, pointsNum, inferredMax) {
+  const { left } = getClusterProgressStats();
+  if (left === 0) {
+    tallySet('celebrate', 'Every answer group is scored! Ready for Step 3.');
+    return;
+  }
+  const text = `${cluster?.label ?? ''} ${cluster?.summary ?? ''} ${cluster?.draft_feedback ?? ''}`.toLowerCase();
+  if (text.includes('unit')) {
+    tallySet('eye-roll', 'Missing units again. Classic.');
+  } else if (inferredMax !== null && pointsNum >= inferredMax) {
+    tallySet('impressed', 'Full marks for that group — nice math!');
+  } else {
+    tallySet('happy');
   }
 }
 
@@ -2404,33 +2517,48 @@ function renderRcClusters() {
   }
   els.rcClustersEmpty.classList.add('hidden');
 
+  if (rcState.activeClusterIndex >= prob.clusters.length) {
+    rcState.activeClusterIndex = Math.max(0, prob.clusters.length - 1);
+  }
+
   const inferredMax = inferMaxPointsForProblem(prob.key);
   const assignmentsByCluster = new Map();
   for (const c of prob.clusters) {
-    const cid = String(c?.cluster_id ?? c?.id ?? '');
-    assignmentsByCluster.set(cid, []);
+    assignmentsByCluster.set(String(c?.cluster_id ?? c?.id ?? ''), []);
   }
   for (const a of prob.assignments) {
     const cid = String(a?.cluster_id ?? '');
-    if (!assignmentsByCluster.has(cid)) {
-      assignmentsByCluster.set(cid, []);
-    }
+    if (!assignmentsByCluster.has(cid)) assignmentsByCluster.set(cid, []);
     assignmentsByCluster.get(cid).push(a);
   }
 
-  for (const cluster of prob.clusters) {
+  prob.clusters.forEach((cluster, clusterIdx) => {
     const cid = String(cluster?.cluster_id ?? cluster?.id ?? 'unknown');
     const cKey = getClusterEditKey(prob.key, cid);
     if (!rcState.clusterEdits[cKey]) {
-      rcState.clusterEdits[cKey] = { points: '', feedback: '' };
+      rcState.clusterEdits[cKey] = {
+        points: '',
+        feedback: String(cluster?.draft_feedback ?? ''),
+      };
     }
     const edit = rcState.clusterEdits[cKey];
     const members = assignmentsByCluster.get(cid) || [];
 
     const card = document.createElement('article');
     card.className = 'rc-cluster-card';
+    card.dataset.clusterIndex = String(clusterIdx);
+    if (clusterIdx === rcState.activeClusterIndex) card.classList.add('is-focused');
+    if (edit.points !== '') card.classList.add('is-scored');
 
-    // Header
+    card.addEventListener('click', () => {
+      if (rcState.activeClusterIndex !== clusterIdx) {
+        rcState.activeClusterIndex = clusterIdx;
+        els.rcClustersContainer.querySelectorAll('.rc-cluster-card').forEach((el, i) => {
+          el.classList.toggle('is-focused', i === clusterIdx);
+        });
+      }
+    });
+
     const header = document.createElement('div');
     header.className = 'rc-cluster-header';
 
@@ -2439,7 +2567,7 @@ function renderRcClusters() {
 
     const h3 = document.createElement('h3');
     h3.className = 'rc-cluster-title';
-    h3.textContent = String(cluster?.label ?? `Cluster ${cid}`);
+    h3.textContent = String(cluster?.label ?? `Group ${cid}`);
 
     const countPill = document.createElement('span');
     countPill.className = 'pill';
@@ -2449,28 +2577,27 @@ function renderRcClusters() {
 
     if (cluster?.summary) {
       const sumP = document.createElement('p');
-      sumP.className = 'rc-cluster-summary';
+      sumP.className = 'rc-cluster-summary math-render-target';
       sumP.textContent = String(cluster.summary);
       header.appendChild(sumP);
     }
 
     if (cluster?.suggested_rubric_alignment) {
       const rubDiv = document.createElement('div');
-      rubDiv.className = 'rc-rubric-hint';
-      rubDiv.textContent = `Rubric alignment: ${cluster.suggested_rubric_alignment}`;
+      rubDiv.className = 'rc-rubric-hint math-render-target';
+      rubDiv.textContent = `Rubric hint: ${cluster.suggested_rubric_alignment}`;
       header.appendChild(rubDiv);
     }
 
     card.appendChild(header);
 
-    // Cluster-level points & feedback inputs
     const controls = document.createElement('div');
     controls.className = 'rc-cluster-controls';
 
     const ptsField = document.createElement('div');
     ptsField.className = 'field';
     const ptsLabel = document.createElement('label');
-    ptsLabel.textContent = inferredMax !== null ? `Cluster Points (max ${formatScoreNum(inferredMax)})` : 'Cluster Points';
+    ptsLabel.textContent = inferredMax !== null ? `Group Points (of ${formatScoreNum(inferredMax)})` : 'Group Points';
     const ptsInput = document.createElement('input');
     ptsInput.type = 'number';
     ptsInput.step = '0.25';
@@ -2478,19 +2605,52 @@ function renderRcClusters() {
     if (inferredMax !== null) ptsInput.max = String(inferredMax);
     ptsInput.placeholder = inferredMax !== null ? `0–${formatScoreNum(inferredMax)}` : 'e.g. 2';
     ptsInput.value = edit.points;
+
+    const pillRow = document.createElement('div');
+    pillRow.className = 'quick-score-pills';
+    const quickVals = buildQuickScoreValues(inferredMax);
+
+    const syncScoredUI = () => {
+      card.classList.toggle('is-scored', edit.points !== '');
+      pillRow.querySelectorAll('.score-pill-btn').forEach((btn) => {
+        btn.classList.toggle('is-selected', edit.points !== '' && Number(btn.dataset.val) === Number(edit.points));
+      });
+      updateRcProgressUI();
+    };
+
+    for (const val of quickVals) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'score-pill-btn';
+      pill.dataset.val = String(val);
+      pill.textContent = formatScoreNum(val);
+      if (edit.points !== '' && Number(edit.points) === val) pill.classList.add('is-selected');
+      pill.addEventListener('click', (e) => {
+        e.stopPropagation();
+        rcState.activeClusterIndex = clusterIdx;
+        edit.points = String(val);
+        ptsInput.value = String(val);
+        saveReviewStateToStorage();
+        syncScoredUI();
+        triggerTallyForClusterScore(cluster, val, inferredMax);
+      });
+      pillRow.appendChild(pill);
+    }
+
     ptsInput.addEventListener('input', () => {
       edit.points = ptsInput.value;
       saveReviewStateToStorage();
+      syncScoredUI();
     });
-    ptsField.append(ptsLabel, ptsInput);
+    ptsField.append(ptsLabel, ptsInput, pillRow);
 
     const fbField = document.createElement('div');
     fbField.className = 'field';
     const fbLabel = document.createElement('label');
-    fbLabel.textContent = 'Cluster Feedback';
+    fbLabel.textContent = 'Group Feedback Note';
     const fbInput = document.createElement('input');
     fbInput.type = 'text';
-    fbInput.placeholder = 'Feedback note applied to everyone in this cluster…';
+    fbInput.placeholder = cluster?.draft_feedback ? String(cluster.draft_feedback) : 'Short note stamped on each paper in this group…';
     fbInput.value = edit.feedback;
     fbInput.addEventListener('input', () => {
       edit.feedback = fbInput.value;
@@ -2501,7 +2661,6 @@ function renderRcClusters() {
     controls.append(ptsField, fbField);
     card.appendChild(controls);
 
-    // Student rows
     const listDiv = document.createElement('div');
     listDiv.className = 'rc-students-list';
 
@@ -2521,26 +2680,25 @@ function renderRcClusters() {
 
       const idSpan = document.createElement('span');
       idSpan.className = 'rc-sub-id';
-      idSpan.textContent = subId || '(unknown submission)';
+      idSpan.textContent = subId || '(unknown student)';
       top.appendChild(idSpan);
 
-      const flagRaw = String(st?.triage_flag ?? 'CLEAR').toUpperCase();
-      const isNeeds = flagRaw.includes('NEED');
+      const isNeeds = String(st?.triage_flag ?? 'CLEAR').toUpperCase().includes('NEED');
       const flagBadge = document.createElement('span');
       flagBadge.className = `rc-badge ${isNeeds ? 'rc-badge-needs' : 'rc-badge-clear'}`;
-      flagBadge.textContent = isNeeds ? 'NEEDS READ' : 'CLEAR';
+      flagBadge.textContent = isNeeds ? 'Double-check handwriting' : 'Ready to score';
       top.appendChild(flagBadge);
 
-      const evBadge = document.createElement('span');
       const evVerified = Boolean(st?.evidence_verified);
+      const evBadge = document.createElement('span');
       evBadge.className = `rc-badge ${evVerified ? 'rc-badge-verified' : 'rc-badge-unverified'}`;
-      evBadge.textContent = evVerified ? 'Verified quote' : 'Unverified quote';
+      evBadge.textContent = evVerified ? 'Quote matched' : 'Check original scan';
       top.appendChild(evBadge);
 
       if (st?.min_ocr_conf !== undefined && st?.min_ocr_conf !== null && Number.isFinite(Number(st.min_ocr_conf))) {
         const confSpan = document.createElement('span');
         confSpan.className = 'rc-conf-meta';
-        confSpan.textContent = `min OCR conf: ${Number(st.min_ocr_conf).toFixed(2)}`;
+        confSpan.textContent = `Handwriting clarity: ${Math.round(Number(st.min_ocr_conf) * 100)}%`;
         top.appendChild(confSpan);
       }
 
@@ -2548,26 +2706,26 @@ function renderRcClusters() {
 
       if (st?.claim_extracted) {
         const claimDiv = document.createElement('div');
-        claimDiv.className = 'rc-student-detail';
-        claimDiv.textContent = `Claim: ${st.claim_extracted}`;
+        claimDiv.className = 'rc-student-detail math-render-target';
+        claimDiv.textContent = `What they wrote: ${st.claim_extracted}`;
         row.appendChild(claimDiv);
       }
 
       if (st?.evidence_quote) {
         const quoteDiv = document.createElement('div');
         quoteDiv.className = 'rc-student-detail';
-        const qLabel = document.createTextNode('Quote: ');
-        const qCode = document.createElement('span');
-        qCode.className = 'rc-quote';
-        qCode.textContent = String(st.evidence_quote);
-        quoteDiv.append(qLabel, qCode);
+        const qLabel = document.createTextNode('Snippet: ');
+        const qSpan = document.createElement('span');
+        qSpan.className = 'rc-quote math-render-target';
+        qSpan.textContent = String(st.evidence_quote);
+        quoteDiv.append(qLabel, qSpan);
         row.appendChild(quoteDiv);
       }
 
       if (st?.triage_reason) {
         const reasonDiv = document.createElement('div');
         reasonDiv.className = 'rc-triage-reason';
-        reasonDiv.textContent = `Triage reason: ${st.triage_reason}`;
+        reasonDiv.textContent = `Why flagged: ${st.triage_reason}`;
         row.appendChild(reasonDiv);
       }
 
@@ -2588,7 +2746,7 @@ function renderRcClusters() {
 
       const ovNote = document.createElement('input');
       ovNote.type = 'text';
-      ovNote.placeholder = 'Optional per-student override note';
+      ovNote.placeholder = 'Optional note for this student only';
       ovNote.value = ov.note;
       ovNote.addEventListener('input', () => {
         ov.note = ovNote.value;
@@ -2602,7 +2760,10 @@ function renderRcClusters() {
 
     card.appendChild(listDiv);
     els.rcClustersContainer.appendChild(card);
-  }
+    renderMathIn(card);
+  });
+
+  updateRcProgressUI();
 }
 
 function buildMergedFeedbackJson() {
@@ -2622,12 +2783,14 @@ function buildMergedFeedbackJson() {
       const cid = String(assignment?.cluster_id ?? '').trim();
       if (!subId) continue;
 
+      const clusterObj = prob.clusters.find((c) => String(c?.cluster_id ?? c?.id ?? '').trim() === cid) || null;
+      const draftFb = String(clusterObj?.draft_feedback ?? '').trim();
       const cEdit = rcState.clusterEdits[getClusterEditKey(prob.key, cid)] || { points: '', feedback: '' };
       const sOv = rcState.studentOverrides[getStudentOverrideKey(prob.key, subId)] || { points: '', note: '' };
 
       const rawPts = sOv.points !== '' ? sOv.points : cEdit.points;
       const pts = rawPts !== '' && Number.isFinite(Number(rawPts)) ? Number(rawPts) : null;
-      const note = (sOv.note || cEdit.feedback || '').trim();
+      const note = (sOv.note || cEdit.feedback || draftFb || '').trim();
       if (pts === null && !note) continue;
 
       // Apply to matching REVIEW/unverified annotation on that submission + problem_label
@@ -2734,8 +2897,15 @@ async function handleRcClustersSelected(file) {
     renderRcProblemPills();
     renderRcClusters();
     updateRcButtons();
+    const { needsReadCount } = getClusterProgressStats();
+    if (needsReadCount > 0) {
+      tallySet('confused', `${needsReadCount} scan${needsReadCount === 1 ? '' : 's'} need a quick double-check.`);
+    } else {
+      tallySet('happy', 'Groups loaded and ready to score!');
+    }
   } catch (err) {
     showInlineError(els.rcError, `review_clusters.json error: ${err.message}`);
+    tallySet('sad', 'Could not read review_clusters.json.');
   }
 }
 
@@ -2822,11 +2992,16 @@ function sendMergedFeedbackToTab2() {
 }
 
 function bindEvents() {
-  // API Settings bar
-  els.apiSettingsToggle.addEventListener('click', () => {
-    const willOpen = els.apiSettingsBar.classList.contains('hidden');
-    els.apiSettingsBar.classList.toggle('hidden', !willOpen);
-    els.apiSettingsToggle.setAttribute('aria-expanded', String(willOpen));
+  // Advanced Drawer (API settings, Show Tally, state export/load)
+  els.advancedToggle.addEventListener('click', () => {
+    const willOpen = els.advancedDrawer.classList.contains('hidden');
+    els.advancedDrawer.classList.toggle('hidden', !willOpen);
+    els.advancedToggle.setAttribute('aria-expanded', String(willOpen));
+  });
+  els.tallyVisibleToggle.addEventListener('change', () => {
+    if (window.TallyCompanion) {
+      window.TallyCompanion.setVisible(els.tallyVisibleToggle.checked);
+    }
   });
   els.apiBaseUrl.addEventListener('change', () => {
     const trimmed = trimTrailingSlash(els.apiBaseUrl.value);
@@ -2854,10 +3029,10 @@ function bindEvents() {
   });
   els.apiTestBtn.addEventListener('click', testApiConnection);
 
-  // Tabs
-  els.tabBtnRedact.addEventListener('click', () => switchTab('redact'));
-  els.tabBtnFeedback.addEventListener('click', () => switchTab('feedback'));
-  els.tabBtnReview.addEventListener('click', () => switchTab('review'));
+  // 3-step wizard navigation
+  els.stepBtn1.addEventListener('click', () => switchTab('redact'));
+  els.stepBtn2.addEventListener('click', () => switchTab('review'));
+  els.stepBtn3.addEventListener('click', () => switchTab('feedback'));
 
   // Tab 1: Redact
   els.pdfInput.addEventListener('change', () => {
@@ -3006,10 +3181,64 @@ function bindEvents() {
   });
   els.rcDownloadFbBtn.addEventListener('click', downloadMergedFeedback);
   els.rcSendToFbBtn.addEventListener('click', sendMergedFeedbackToTab2);
+
+  // Step 2 keyboard-first review shortcuts (J/K or arrows, 0-5 score, Enter next)
+  document.addEventListener('keydown', (event) => {
+    if (state.activeTab !== 'review') return;
+    const active = document.activeElement;
+    if (
+      active &&
+      (active.tagName === 'INPUT' ||
+        active.tagName === 'TEXTAREA' ||
+        active.tagName === 'SELECT' ||
+        active.isContentEditable)
+    ) {
+      return;
+    }
+    const prob = rcState.activeProblemKey ? rcState.problemsMap.get(rcState.activeProblemKey) : null;
+    if (!prob || prob.clusters.length === 0) return;
+
+    const key = event.key;
+    if (key === 'j' || key === 'J' || key === 'ArrowDown') {
+      event.preventDefault();
+      rcState.activeClusterIndex = Math.min(prob.clusters.length - 1, rcState.activeClusterIndex + 1);
+      renderRcClusters();
+      const target = els.rcClustersContainer.querySelector(`[data-cluster-index="${rcState.activeClusterIndex}"]`);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else if (key === 'k' || key === 'K' || key === 'ArrowUp') {
+      event.preventDefault();
+      rcState.activeClusterIndex = Math.max(0, rcState.activeClusterIndex - 1);
+      renderRcClusters();
+      const target = els.rcClustersContainer.querySelector(`[data-cluster-index="${rcState.activeClusterIndex}"]`);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else if (/^[0-5]$/.test(key)) {
+      const cluster = prob.clusters[rcState.activeClusterIndex];
+      if (!cluster) return;
+      const cid = String(cluster?.cluster_id ?? cluster?.id ?? 'unknown');
+      const cKey = getClusterEditKey(prob.key, cid);
+      if (!rcState.clusterEdits[cKey]) rcState.clusterEdits[cKey] = { points: '', feedback: String(cluster?.draft_feedback ?? '') };
+      const inferredMax = inferMaxPointsForProblem(prob.key);
+      const val = inferredMax !== null ? Math.min(inferredMax, Number(key)) : Number(key);
+      rcState.clusterEdits[cKey].points = String(val);
+      saveReviewStateToStorage();
+      renderRcClusters();
+      triggerTallyForClusterScore(cluster, val, inferredMax);
+    } else if (key === 'Enter') {
+      event.preventDefault();
+      rcState.activeClusterIndex = (rcState.activeClusterIndex + 1) % prob.clusters.length;
+      renderRcClusters();
+      const target = els.rcClustersContainer.querySelector(`[data-cluster-index="${rcState.activeClusterIndex}"]`);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  });
 }
 
 initApiSettings();
 loadReviewStateFromStorage();
+if (window.TallyCompanion && els.tallyMount) {
+  window.TallyCompanion.mount(els.tallyMount);
+  els.tallyVisibleToggle.checked = window.TallyCompanion.isVisible();
+}
 bindEvents();
 updateBadgePreview();
 updateRcButtons();

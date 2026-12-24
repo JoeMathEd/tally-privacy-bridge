@@ -3,8 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self' blob: data: https: http:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' blob: data: https: http:;" />
   <title>TALLY Privacy Bridge</title>
+  <!-- Optional self-hosted KaTeX for crisp math rendering (falls back gracefully to raw text if absent) -->
+  <link rel="stylesheet" href="./vendor/katex/katex.min.css" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -14,85 +16,110 @@
         <span class="brand-mark" aria-hidden="true">■</span>
         <div>
           <h1 id="app-title">TALLY Privacy Bridge</h1>
-          <p class="subtitle">Redact student names before grading, review clusters, and stamp feedback back onto originals</p>
+          <p class="subtitle">Private, browser-only grading helper — student names never leave your computer</p>
         </div>
       </div>
-      <div class="header-actions">
-        <button id="api-settings-toggle" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="api-settings-bar">
-          API Settings
+
+      <div class="header-right">
+        <div id="tally-companion-mount" class="tally-slot" aria-label="Tally assistant"></div>
+        <button id="advanced-toggle" class="btn btn-ghost btn-sm gear-btn" type="button" aria-expanded="false" aria-controls="advanced-drawer" title="Advanced settings">
+          <span aria-hidden="true">⚙</span> Advanced
         </button>
-        <div class="privacy-badge" role="status" aria-live="polite">
-          <span class="dot" aria-hidden="true"></span>
-          Runs 100% in your browser. Zero uploads.
-        </div>
       </div>
     </div>
 
-    <!-- Collapsible optional API Settings Bar -->
-    <section id="api-settings-bar" class="api-bar hidden" aria-label="Optional API settings">
-      <div class="container api-bar-inner">
-        <div class="api-field api-field-url">
-          <label for="api-base-url">API Base URL</label>
-          <input id="api-base-url" type="url" placeholder="https://tally-math-api-589283297965.us-west1.run.app" autocomplete="off" />
-        </div>
-        <div class="api-field api-field-key">
-          <label for="api-access-key">Pilot Access Code <span class="optional">(X-Tally-Key)</span></label>
-          <div class="api-key-row">
-            <input id="api-access-key" type="password" placeholder="Optional access code" autocomplete="off" />
-            <button id="api-key-clear-btn" class="btn btn-ghost btn-sm" type="button">Clear</button>
+    <!-- Collapsible Advanced Drawer (API settings, state export/load, Show Tally toggle) -->
+    <section id="advanced-drawer" class="advanced-drawer hidden" aria-label="Advanced settings">
+      <div class="container advanced-inner">
+        <div class="advanced-grid">
+          <div class="field">
+            <label for="api-base-url">API Base URL</label>
+            <input id="api-base-url" type="url" placeholder="https://tally-math-api-589283297965.us-west1.run.app" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="api-access-key">Pilot Access Code <span class="optional">(X-Tally-Key)</span></label>
+            <div class="api-key-row">
+              <input id="api-access-key" type="password" placeholder="Optional access code" autocomplete="off" />
+              <button id="api-key-clear-btn" class="btn btn-ghost btn-sm" type="button">Clear</button>
+            </div>
+          </div>
+          <div class="field api-field-actions">
+            <label class="api-label-spacer" aria-hidden="true">Status</label>
+            <div class="api-btn-row">
+              <button id="api-test-btn" class="btn btn-secondary btn-sm" type="button">Test Connection</button>
+              <span id="api-status-pill" class="api-status-pill hidden" role="status" aria-live="polite"></span>
+            </div>
           </div>
         </div>
-        <div class="api-field api-field-actions">
-          <span class="api-label-spacer" aria-hidden="true">Status</span>
-          <div class="api-btn-row">
-            <button id="api-test-btn" class="btn btn-secondary btn-sm" type="button">Test Connection</button>
-            <span id="api-status-pill" class="api-status-pill hidden" role="status" aria-live="polite"></span>
+
+        <div class="advanced-footer">
+          <div class="advanced-toggles">
+            <label class="checkbox-inline" for="tally-visible-toggle">
+              <input id="tally-visible-toggle" type="checkbox" checked />
+              <span>Show Tally assistant</span>
+            </label>
+            <span class="privacy-chip"><span class="dot" aria-hidden="true"></span> Runs 100% locally · Zero uploads</span>
+          </div>
+
+          <div class="advanced-state-btns">
+            <button id="rc-export-state-btn" class="btn btn-secondary btn-sm" type="button" disabled>
+              Export Review State (.json)
+            </button>
+            <label class="btn btn-ghost btn-sm rc-import-label" for="rc-import-state-input">
+              Load Review State (.json)
+              <input id="rc-import-state-input" type="file" accept="application/json,.json" />
+            </label>
+            <span id="rc-autosave-status" class="muted">Autosaves locally</span>
           </div>
         </div>
       </div>
     </section>
 
-    <nav class="container tab-nav" role="tablist" aria-label="Workflow tabs">
-      <button id="tab-btn-redact" class="tab-btn is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-redact">
-        1. Prepare &amp; Redact
+    <!-- Calm 3-step teacher-first wizard bar -->
+    <nav class="container wizard-nav" role="tablist" aria-label="Grading workflow steps">
+      <button id="step-btn-1" class="wizard-step is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-hide">
+        <span class="wizard-num">1</span>
+        <span class="wizard-label">
+          <strong>Hide Names</strong>
+          <small>Black out names &amp; assign IDs</small>
+        </span>
       </button>
-      <button id="tab-btn-feedback" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-feedback">
-        2. Apply Feedback
+      <button id="step-btn-2" class="wizard-step" type="button" role="tab" aria-selected="false" aria-controls="panel-review">
+        <span class="wizard-num">2</span>
+        <span class="wizard-label">
+          <strong>Review &amp; Score</strong>
+          <small>Grade similar answers together</small>
+        </span>
       </button>
-      <button id="tab-btn-review" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-review">
-        3. Review &amp; Clusters
+      <button id="step-btn-3" class="wizard-step" type="button" role="tab" aria-selected="false" aria-controls="panel-download">
+        <span class="wizard-num">3</span>
+        <span class="wizard-label">
+          <strong>Download PDFs</strong>
+          <small>Stamp feedback onto originals</small>
+        </span>
       </button>
     </nav>
   </header>
 
   <main class="container">
-    <!-- Shown only when local vendor libraries are missing -->
+    <!-- Shown only when local vendor PDF libraries are missing -->
     <section id="missing-libs-banner" class="alert alert-error hidden" role="alert">
       <h2>Local PDF libraries not found in <code>privacy-bridge/lib/</code></h2>
       <p>
         This app intentionally has <strong>no CDN fallback</strong> so student work never touches the internet.
-        Place these three files into <code>privacy-bridge/lib/</code> and reload the page:
+        Place <code>pdf.min.mjs</code>, <code>pdf.worker.min.mjs</code>, and <code>pdf-lib.min.js</code> into <code>lib/</code> and reload.
       </p>
       <ul id="missing-libs-list" class="mono-list"></ul>
-      <details class="setup-details">
-        <summary>Quick offline setup commands</summary>
-        <pre><code>mkdir -p lib
-npm pack pdfjs-dist@4.10.38 pdf-lib@1.17.1
-# Extract package/build/pdf.min.mjs and pdf.worker.min.mjs from pdfjs-dist tarball into lib/
-# Extract package/dist/pdf-lib.min.js from pdf-lib tarball into lib/
-python -m http.server 8000</code></pre>
-      </details>
     </section>
 
     <!-- ============================================================ -->
-    <!-- TAB 1: PREPARE & REDACT                                       -->
+    <!-- STEP 1: HIDE NAMES                                            -->
     <!-- ============================================================ -->
-    <div id="panel-redact" role="tabpanel" aria-labelledby="tab-btn-redact">
-      <!-- Step 1: Select PDF -->
-      <section class="card" aria-labelledby="step1-title">
-        <div class="step-header">
-          <span class="step-num">1</span>
-          <h2 id="step1-title">Select multi-page scanned PDF</h2>
+    <div id="panel-hide" role="tabpanel" aria-labelledby="step-btn-1">
+      <section class="card">
+        <div class="card-head">
+          <h2>Choose your class scan PDF</h2>
+          <p class="hint-lg">We’ll replace names with random IDs and flatten every page at high resolution (200 DPI).</p>
         </div>
         <div class="file-row">
           <label class="file-drop" for="pdf-input">
@@ -103,49 +130,34 @@ python -m http.server 8000</code></pre>
           <div id="pdf-summary" class="pill hidden"></div>
         </div>
         <p id="pdf-error" class="inline-error hidden" role="alert"></p>
-      </section>
 
-      <!-- Step 2: Configure chunks & IDs -->
-      <section class="card" aria-labelledby="step2-title">
-        <div class="step-header">
-          <span class="step-num">2</span>
-          <h2 id="step2-title">Configure submissions &amp; output</h2>
-        </div>
-
-        <div class="settings-grid">
+        <div class="settings-grid" style="margin-top: 18px;">
           <div class="field">
-            <label for="pages-per-submission">Pages per submission</label>
+            <label for="pages-per-submission">Pages per student</label>
             <input id="pages-per-submission" type="number" min="1" max="50" step="1" value="1" />
-            <span class="hint">1 for single-page, 2 for front/back, etc.</span>
+            <span class="hint">1 for single-page, 2 for front &amp; back</span>
           </div>
-
           <div class="field">
-            <label for="id-prefix">ID prefix <span class="optional">(optional)</span></label>
+            <label for="id-prefix">ID label prefix <span class="optional">(optional)</span></label>
             <input id="id-prefix" type="text" maxlength="16" value="SUB" placeholder="SUB" />
-            <span class="hint">Example badge: <code id="badge-preview">SUB-0482-P1</code></span>
+            <span class="hint">Example stamp: <code id="badge-preview">SUB-0482-P1</code></span>
           </div>
         </div>
 
         <div id="chunk-warning" class="alert alert-warn hidden" role="alert"></div>
         <div id="chunk-summary" class="meta-line"></div>
-        <p class="hint" style="margin: 6px 0 0;">Each submission automatically gets a random, non-sequential ID. Output is flattened at high resolution (200 DPI).</p>
       </section>
 
-      <!-- Step 3: Draw Redaction Boxes -->
-      <section class="card" aria-labelledby="step3-title">
-        <div class="step-header step-header-split">
-          <div class="step-title-group">
-            <span class="step-num">3</span>
-            <div>
-              <h2 id="step3-title">Mark name boxes to redact</h2>
-              <p class="subtitle-sm">Drag empty space to draw, drag inside a box to move, drag the corner to resize, or click × to delete. Boxes apply to the same page offset in every submission chunk.</p>
-            </div>
+      <section class="card">
+        <div class="card-head-split">
+          <div>
+            <h2>Draw boxes over student names</h2>
+            <p class="hint-lg">Drag empty space to draw, drag a box to move, drag the corner to resize, or press × to remove.</p>
           </div>
-
-          <div class="chunk-nav" aria-label="Chunk preview selector">
-            <button id="prev-chunk-btn" class="btn btn-ghost btn-sm" type="button" disabled>&lt; Prev chunk</button>
-            <span id="chunk-indicator" class="chunk-indicator">Chunk —</span>
-            <button id="next-chunk-btn" class="btn btn-ghost btn-sm" type="button" disabled>Next chunk &gt;</button>
+          <div class="chunk-nav" aria-label="Student packet preview">
+            <button id="prev-chunk-btn" class="btn btn-ghost btn-sm" type="button" disabled>&lt; Prev student</button>
+            <span id="chunk-indicator" class="chunk-indicator">Packet —</span>
+            <button id="next-chunk-btn" class="btn btn-ghost btn-sm" type="button" disabled>Next student &gt;</button>
           </div>
         </div>
 
@@ -157,31 +169,24 @@ python -m http.server 8000</code></pre>
             </label>
             <button id="clear-all-btn" class="btn btn-ghost btn-sm" type="button" disabled>Clear All Boxes</button>
           </div>
-          <span id="total-boxes-label" class="muted">0 redaction boxes across all page offsets</span>
+          <span id="total-boxes-label" class="muted">0 redaction boxes</span>
         </div>
 
         <div id="preview-empty" class="empty-state">
-          Select a PDF in Step 1 to preview pages and draw redaction boxes.
+          Choose a PDF above to preview pages and mark name boxes.
         </div>
 
         <div id="preview-grid" class="preview-grid"></div>
       </section>
 
-      <!-- Step 4: Sanitize & Download -->
-      <section class="card" aria-labelledby="step4-title">
-        <div class="step-header">
-          <span class="step-num">4</span>
-          <h2 id="step4-title">Sanitize &amp; download outputs</h2>
-        </div>
-
+      <section class="card">
         <div class="action-row">
-          <button id="sanitize-btn" class="btn btn-primary" type="button" disabled>
-            Sanitize PDF
+          <button id="sanitize-btn" class="btn btn-primary btn-lg" type="button" disabled>
+            Prepare Anonymous PDF
           </button>
-          <div class="output-hints">
-            Prepares <code>sanitized_&lt;name&gt;.pdf</code> (flattened, blank metadata) and
-            <code>lookup_&lt;name&gt;.csv</code> in memory, then lets you download each file one at a time.
-          </div>
+          <p class="hint-lg" style="margin: 0; flex: 1; min-width: 240px;">
+            Creates <code>sanitized_&lt;name&gt;.pdf</code> and your private <code>lookup_&lt;name&gt;.csv</code> right here in your browser.
+          </p>
         </div>
 
         <div id="progress-wrap" class="progress-wrap hidden" aria-live="polite">
@@ -196,16 +201,15 @@ python -m http.server 8000</code></pre>
 
         <div id="done-banner" class="download-panel hidden" role="status" aria-live="polite">
           <div class="download-panel-header">
-            <strong>Ready to download</strong>
+            <strong>Your anonymous files are ready</strong>
             <span id="done-summary"></span>
           </div>
-
           <div class="download-steps">
             <div id="step-pdf-card" class="download-step is-active">
               <div class="download-step-top">
                 <span id="pdf-step-badge" class="step-badge" aria-hidden="true">1</span>
                 <div class="download-step-meta">
-                  <div class="download-step-title">Sanitized PDF</div>
+                  <div class="download-step-title">Anonymous PDF</div>
                   <code id="pdf-out-name" class="download-step-filename"></code>
                 </div>
                 <span id="pdf-step-status" class="download-step-status">Next</span>
@@ -219,12 +223,12 @@ python -m http.server 8000</code></pre>
               <div class="download-step-top">
                 <span id="csv-step-badge" class="step-badge" aria-hidden="true">2</span>
                 <div class="download-step-meta">
-                  <div class="download-step-title">Lookup CSV</div>
+                  <div class="download-step-title">Private Answer Key Link</div>
                   <code id="csv-out-name" class="download-step-filename"></code>
                 </div>
                 <span id="csv-step-status" class="download-step-status">Ready</span>
               </div>
-              <p class="download-step-reminder">Keep this lookup key separate from the sanitized PDF.</p>
+              <p class="download-step-reminder">Keep this lookup CSV private on your computer.</p>
               <button id="download-csv-btn" class="btn btn-secondary download-step-btn" type="button">
                 Download Lookup CSV
               </button>
@@ -232,7 +236,7 @@ python -m http.server 8000</code></pre>
           </div>
 
           <div id="both-downloaded-note" class="both-done-note hidden">
-            <span aria-hidden="true">✓</span> Both files downloaded. You can click either button again to re-download.
+            <span aria-hidden="true">✓</span> Both files downloaded! Ready to review when grading finishes.
           </div>
         </div>
 
@@ -241,32 +245,105 @@ python -m http.server 8000</code></pre>
     </div>
 
     <!-- ============================================================ -->
-    <!-- TAB 2: APPLY FEEDBACK                                         -->
+    <!-- STEP 2: REVIEW & SCORE                                        -->
     <!-- ============================================================ -->
-    <div id="panel-feedback" class="hidden" role="tabpanel" aria-labelledby="tab-btn-feedback">
-      <!-- Feedback Step 1: Load Inputs -->
-      <section class="card" aria-labelledby="fb-step1-title">
-        <div class="step-header">
-          <span class="step-num">1</span>
-          <h2 id="fb-step1-title">Load original PDF, lookup CSV, and feedback JSON</h2>
+    <div id="panel-review" class="hidden" role="tabpanel" aria-labelledby="step-btn-2">
+      <section class="card">
+        <div class="card-head">
+          <h2>Load your grading files</h2>
+          <p class="hint-lg">Drop your <code>feedback.json</code> and <code>review_clusters.json</code> to score similar student answers in batches.</p>
+        </div>
+        <div class="fb-inputs-grid rc-inputs-grid">
+          <label id="rc-fb-drop" class="fb-dropzone" for="rc-fb-input">
+            <input id="rc-fb-input" type="file" accept="application/json,.json" />
+            <span class="fb-drop-title">Feedback file (<code>feedback.json</code>)</span>
+            <span id="rc-fb-name" class="fb-drop-file">Drop file here or click to choose</span>
+          </label>
+          <label id="rc-clusters-drop" class="fb-dropzone" for="rc-clusters-input">
+            <input id="rc-clusters-input" type="file" accept="application/json,.json" />
+            <span class="fb-drop-title">Answer groups (<code>review_clusters.json</code>)</span>
+            <span id="rc-clusters-name" class="fb-drop-file">Drop file here or click to choose</span>
+          </label>
+        </div>
+        <p id="rc-error" class="inline-error hidden" role="alert"></p>
+      </section>
+
+      <section class="card">
+        <div class="card-head-split">
+          <div>
+            <h2>Pick a problem</h2>
+            <p id="rc-progress-summary" class="hint-lg">Load answer groups above to see your grading queue.</p>
+          </div>
+          <div class="kbd-hints" aria-label="Keyboard shortcuts">
+            <kbd>J</kbd>/<kbd>K</kbd> move · <kbd>0</kbd>–<kbd>5</kbd> score · <kbd>Enter</kbd> next
+          </div>
+        </div>
+
+        <div id="rc-progress-bar-wrap" class="progress-wrap hidden">
+          <div class="progress-track">
+            <div id="rc-progress-fill" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <div id="rc-problem-empty" class="empty-state" style="margin-top: 12px;">
+          Your problem groups will appear here once <code>review_clusters.json</code> is loaded.
+        </div>
+
+        <div id="rc-problem-pills" class="rc-problem-pills" style="margin-top: 12px;"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Score each answer group</h2>
+          <p class="hint-lg">Give points once per group — you can always tweak an individual student below.</p>
+        </div>
+
+        <div id="rc-clusters-empty" class="empty-state">
+          Select a problem above to review its answer groups.
+        </div>
+
+        <div id="rc-clusters-container" class="rc-clusters-container"></div>
+      </section>
+
+      <section class="card">
+        <div class="action-row">
+          <button id="rc-send-to-fb-btn" class="btn btn-primary btn-lg" type="button" disabled>
+            Save Scores &amp; Go to Step 3 →
+          </button>
+          <button id="rc-download-fb-btn" class="btn btn-secondary" type="button" disabled>
+            Download Updated feedback.json
+          </button>
+        </div>
+        <div id="rc-apply-status" class="both-done-note hidden" role="status" aria-live="polite">
+          <span aria-hidden="true">✓</span> <span id="rc-apply-status-text">Updated feedback.json ready.</span>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============================================================ -->
+    <!-- STEP 3: DOWNLOAD PDFs                                         -->
+    <!-- ============================================================ -->
+    <div id="panel-download" class="hidden" role="tabpanel" aria-labelledby="step-btn-3">
+      <section class="card">
+        <div class="card-head">
+          <h2>Match feedback back to your original PDF</h2>
+          <p class="hint-lg">Everything runs right on your computer so student names and scores stay private.</p>
         </div>
 
         <div class="fb-inputs-grid">
           <label id="fb-pdf-drop" class="fb-dropzone" for="fb-pdf-input">
             <input id="fb-pdf-input" type="file" accept="application/pdf,.pdf" />
-            <span class="fb-drop-title">Original unsanitized PDF</span>
+            <span class="fb-drop-title">Original PDF (with names)</span>
             <span id="fb-pdf-name" class="fb-drop-file">Drop file here or click to choose</span>
           </label>
-
           <label id="fb-csv-drop" class="fb-dropzone" for="fb-csv-input">
             <input id="fb-csv-input" type="file" accept="text/csv,.csv" />
-            <span class="fb-drop-title">Lookup CSV (<code>lookup_&lt;stem&gt;.csv</code>)</span>
+            <span class="fb-drop-title">Private Lookup CSV</span>
             <span id="fb-csv-name" class="fb-drop-file">Drop file here or click to choose</span>
           </label>
-
           <label id="fb-json-drop" class="fb-dropzone" for="fb-json-input">
             <input id="fb-json-input" type="file" accept="application/json,.json" />
-            <span class="fb-drop-title">Feedback JSON (<code>feedback.json</code> v1.0)</span>
+            <span class="fb-drop-title">Feedback JSON</span>
             <span id="fb-json-name" class="fb-drop-file">Drop file here or click to choose</span>
           </label>
         </div>
@@ -274,14 +351,8 @@ python -m http.server 8000</code></pre>
         <p id="fb-error" class="inline-error hidden" role="alert"></p>
       </section>
 
-      <!-- Feedback Step 2: Validation Summary & Display Options -->
-      <section class="card" aria-labelledby="fb-step2-title">
-        <div class="step-header">
-          <span class="step-num">2</span>
-          <h2 id="fb-step2-title">Review match summary &amp; stamp options</h2>
-        </div>
-
-        <div id="fb-stats-grid" class="fb-stats-grid">
+      <section class="card">
+        <div class="fb-stats-grid">
           <div class="fb-stat">
             <span class="fb-stat-label">Pages matched</span>
             <strong id="fb-stat-pages">—</strong>
@@ -291,24 +362,24 @@ python -m http.server 8000</code></pre>
             <strong id="fb-stat-students">—</strong>
           </div>
           <div class="fb-stat">
-            <span class="fb-stat-label">Annotations to stamp</span>
+            <span class="fb-stat-label">Stamps to apply</span>
             <strong id="fb-stat-annotations">—</strong>
           </div>
           <div class="fb-stat">
-            <span class="fb-stat-label">Warnings</span>
+            <span class="fb-stat-label">Heads-up notes</span>
             <strong id="fb-stat-warnings">—</strong>
           </div>
         </div>
 
         <div id="fb-warnings-box" class="alert alert-warn hidden" role="alert">
-          <strong>Validation warnings</strong>
+          <strong>A few things to double-check</strong>
           <ul id="fb-warnings-list" class="fb-warnings-list"></ul>
         </div>
 
         <div class="fb-options-row">
           <label class="checkbox-inline" for="fb-opt-badges">
             <input id="fb-opt-badges" type="checkbox" checked />
-            <span>Show step badges</span>
+            <span>Show score badges</span>
           </label>
           <label class="checkbox-inline" for="fb-opt-notes">
             <input id="fb-opt-notes" type="checkbox" checked />
@@ -316,26 +387,21 @@ python -m http.server 8000</code></pre>
           </label>
           <label class="checkbox-inline" for="fb-opt-score">
             <input id="fb-opt-score" type="checkbox" checked />
-            <span>Show score header</span>
+            <span>Show total score banner</span>
           </label>
           <label class="checkbox-inline" for="fb-opt-prompt">
             <input id="fb-opt-prompt" type="checkbox" />
-            <span>Include PROMPT badges</span>
+            <span>Include PROMPT tags</span>
           </label>
         </div>
       </section>
 
-      <!-- Feedback Step 3: Preview -->
-      <section class="card" aria-labelledby="fb-step3-title">
-        <div class="step-header step-header-split">
-          <div class="step-title-group">
-            <span class="step-num">3</span>
-            <div>
-              <h2 id="fb-step3-title">Preview annotated pages</h2>
-              <p class="subtitle-sm">Check badge alignment and score headers before exporting the stamped PDF.</p>
-            </div>
+      <section class="card">
+        <div class="card-head-split">
+          <div>
+            <h2>Preview stamped pages</h2>
+            <p class="hint-lg">Quick look before you download your graded class set.</p>
           </div>
-
           <div class="chunk-nav" aria-label="Annotated page preview selector">
             <button id="fb-prev-page-btn" class="btn btn-ghost btn-sm" type="button" disabled>&lt; Prev page</button>
             <span id="fb-page-indicator" class="chunk-indicator">Page —</span>
@@ -343,31 +409,24 @@ python -m http.server 8000</code></pre>
           </div>
         </div>
 
-        <div id="fb-preview-empty" class="empty-state">
-          Load the original PDF, lookup CSV, and feedback JSON in Step 1 to preview stamped feedback.
+        <div id="fb-preview-empty" class="empty-state" style="margin-top: 12px;">
+          Load the original PDF, lookup CSV, and feedback JSON above to preview.
         </div>
 
-        <div id="fb-preview-wrap" class="fb-preview-wrap hidden">
+        <div id="fb-preview-wrap" class="fb-preview-wrap hidden" style="margin-top: 12px;">
           <div id="fb-preview-meta" class="fb-preview-meta"></div>
           <div id="fb-canvas-stage" class="canvas-stage fb-canvas-stage"></div>
         </div>
       </section>
 
-      <!-- Feedback Step 4: Export Annotated PDF -->
-      <section class="card" aria-labelledby="fb-step4-title">
-        <div class="step-header">
-          <span class="step-num">4</span>
-          <h2 id="fb-step4-title">Download annotated PDF</h2>
-        </div>
-
+      <section class="card">
         <div class="action-row">
-          <button id="fb-download-btn" class="btn btn-primary" type="button" disabled>
+          <button id="fb-download-btn" class="btn btn-primary btn-lg" type="button" disabled>
             Download Annotated PDF
           </button>
-          <div class="output-hints">
-            Stamps highlights, badges, and score headers directly onto your original unsanitized PDF and saves
-            <code id="fb-out-name-hint">annotated_&lt;name&gt;.pdf</code> locally.
-          </div>
+          <p class="hint-lg" style="margin: 0; flex: 1; min-width: 240px;">
+            Saves <code id="fb-out-name-hint">annotated_&lt;name&gt;.pdf</code> locally with your feedback stamped on every page.
+          </p>
         </div>
 
         <div id="fb-progress-wrap" class="progress-wrap hidden" aria-live="polite">
@@ -385,108 +444,19 @@ python -m http.server 8000</code></pre>
         </div>
       </section>
     </div>
-
-    <!-- ============================================================ -->
-    <!-- TAB 3: REVIEW & CLUSTERS                                      -->
-    <!-- ============================================================ -->
-    <div id="panel-review" class="hidden" role="tabpanel" aria-labelledby="tab-btn-review">
-      <!-- Review Step 1: Load Files -->
-      <section class="card" aria-labelledby="rc-step1-title">
-        <div class="step-header">
-          <span class="step-num">1</span>
-          <h2 id="rc-step1-title">Load feedback &amp; review clusters JSON</h2>
-        </div>
-
-        <div class="fb-inputs-grid rc-inputs-grid">
-          <label id="rc-fb-drop" class="fb-dropzone" for="rc-fb-input">
-            <input id="rc-fb-input" type="file" accept="application/json,.json" />
-            <span class="fb-drop-title">Feedback JSON (<code>feedback.json</code>)</span>
-            <span id="rc-fb-name" class="fb-drop-file">Drop file here or click to choose</span>
-          </label>
-
-          <label id="rc-clusters-drop" class="fb-dropzone" for="rc-clusters-input">
-            <input id="rc-clusters-input" type="file" accept="application/json,.json" />
-            <span class="fb-drop-title">Review Clusters JSON (<code>review_clusters.json</code>)</span>
-            <span id="rc-clusters-name" class="fb-drop-file">Drop file here or click to choose</span>
-          </label>
-        </div>
-
-        <div class="toolbar rc-state-toolbar">
-          <div class="toolbar-left">
-            <button id="rc-export-state-btn" class="btn btn-secondary btn-sm" type="button" disabled>
-              Export Review State (.json)
-            </button>
-            <label class="btn btn-ghost btn-sm rc-import-label" for="rc-import-state-input">
-              Load Review State (.json)
-              <input id="rc-import-state-input" type="file" accept="application/json,.json" />
-            </label>
-          </div>
-          <span id="rc-autosave-status" class="muted">Autosaves locally in your browser</span>
-        </div>
-
-        <p id="rc-error" class="inline-error hidden" role="alert"></p>
-      </section>
-
-      <!-- Review Step 2: Problem Selector -->
-      <section class="card" aria-labelledby="rc-step2-title">
-        <div class="step-header">
-          <span class="step-num">2</span>
-          <h2 id="rc-step2-title">Select problem to grade by cluster</h2>
-        </div>
-
-        <div id="rc-problem-empty" class="empty-state">
-          Load <code>review_clusters.json</code> above to see clustered submissions.
-        </div>
-
-        <div id="rc-problem-pills" class="rc-problem-pills"></div>
-      </section>
-
-      <!-- Review Step 3: Cluster Cards -->
-      <section class="card" aria-labelledby="rc-step3-title">
-        <div class="step-header">
-          <span class="step-num">3</span>
-          <h2 id="rc-step3-title">Assign cluster points &amp; feedback</h2>
-        </div>
-
-        <div id="rc-clusters-empty" class="empty-state">
-          Select a problem above to review its clusters and student work.
-        </div>
-
-        <div id="rc-clusters-container" class="rc-clusters-container"></div>
-      </section>
-
-      <!-- Review Step 4: Apply & Export -->
-      <section class="card" aria-labelledby="rc-step4-title">
-        <div class="step-header">
-          <span class="step-num">4</span>
-          <h2 id="rc-step4-title">Apply cluster grades to feedback.json</h2>
-        </div>
-
-        <div class="action-row">
-          <button id="rc-download-fb-btn" class="btn btn-primary" type="button" disabled>
-            Download Updated feedback.json
-          </button>
-          <button id="rc-send-to-fb-btn" class="btn btn-secondary" type="button" disabled>
-            Send to Apply Feedback
-          </button>
-          <div class="output-hints">
-            Merges assigned cluster points and notes (respecting per-student overrides) into a copy of <code>feedback.json</code> and recomputes submission totals.
-          </div>
-        </div>
-
-        <div id="rc-apply-status" class="both-done-note hidden" role="status" aria-live="polite">
-          <span aria-hidden="true">✓</span> <span id="rc-apply-status-text">Updated feedback.json ready.</span>
-        </div>
-      </section>
-    </div>
   </main>
 
   <footer class="container site-footer">
-    <span>TALLY Privacy Bridge · Zero telemetry · Local-only processing</span>
+    <span>TALLY Privacy Bridge · Runs 100% in your browser · Zero telemetry</span>
   </footer>
 
-  <!-- Local pdf-lib (no CDN fallback). Must be placed at privacy-bridge/lib/pdf-lib.min.js -->
+  <!-- Optional self-hosted KaTeX scripts (safe no-op if absent) -->
+  <script src="./vendor/katex/katex.min.js" defer></script>
+  <script src="./vendor/katex/contrib/auto-render.min.js" defer></script>
+
+  <!-- Local pdf-lib (no CDN fallback) -->
   <script src="./lib/pdf-lib.min.js" defer></script>
+  <script src="./tally-companion.js" defer></script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>
