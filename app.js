@@ -3293,10 +3293,21 @@ async function runLiveOcr() {
         return;
       }
 
+      const innerTr =
+        data.page_transcription && typeof data.page_transcription === 'object'
+          ? data.page_transcription
+          : data;
+      const detectedPageId = String(innerTr.page_id_detected ?? data.page_id_detected ?? '').trim();
+      const resolvedPageId = detectedPageId || data.page_id || p.page_id;
+      const derivedSubId = detectedPageId
+        ? detectedPageId.replace(/-P\d+$/i, '')
+        : (data.submission_id ?? p.submission_id);
+
       const normalizedPage = {
         ...data,
-        page_id: data.page_id ?? p.page_id,
-        submission_id: data.submission_id ?? p.submission_id,
+        sanitized_page_number: data.sanitized_page_number ?? i + 1,
+        page_id: resolvedPageId,
+        submission_id: derivedSubId,
         rendered_width_px: data.rendered_width_px ?? p.width_px,
         rendered_height_px: data.rendered_height_px ?? p.height_px,
       };
@@ -3355,6 +3366,13 @@ async function runLiveOcr() {
           els.ocrStatusText,
           `Read ${total} page${total === 1 ? '' : 's'} and drafted a starter rubric! Tweak it in Step 2, then click Grade All Pages →.`,
           reviewFlagCount > 0,
+        );
+      } else {
+        showStatusBanner(
+          els.ocrStatusBanner,
+          els.ocrStatusText,
+          `Read ${total} page${total === 1 ? '' : 's'}. Couldn’t auto-draft a rubric — open Step 2 to upload your blank quiz or paste the prompt.`,
+          true,
         );
       }
     } else if (reviewFlagCount > 0) {
@@ -3943,12 +3961,18 @@ function extractPromptFromOcrPages(ocrPages) {
   const promptParts = [];
   const latexParts = [];
 
-  for (const page of samplePages) {
-    if (!page || typeof page !== 'object') continue;
+  for (const rawPage of samplePages) {
+    if (!rawPage || typeof rawPage !== 'object') continue;
+    const page =
+      rawPage.page_transcription && typeof rawPage.page_transcription === 'object'
+        ? rawPage.page_transcription
+        : rawPage;
 
     // 1. Direct page-level prompt / problem statement fields
-    if (typeof page.prompt_text === 'string' && page.prompt_text.trim()) {
-      promptParts.push(page.prompt_text.trim());
+    for (const pk of ['prompt_text', 'problem_text', 'problem_statement']) {
+      if (typeof page[pk] === 'string' && page[pk].trim()) {
+        promptParts.push(page[pk].trim());
+      }
     }
     if (typeof page.canonical_latex === 'string' && page.canonical_latex.trim()) {
       latexParts.push(page.canonical_latex.trim());
@@ -3958,9 +3982,11 @@ function extractPromptFromOcrPages(ocrPages) {
     if (Array.isArray(page.problems)) {
       for (const prob of page.problems) {
         if (!prob || typeof prob !== 'object') continue;
-        const pText = String(prob.prompt_text ?? prob.prompt ?? prob.problem_statement ?? '').trim();
+        const pText = String(
+          prob.prompt_text ?? prob.problem_text ?? prob.prompt ?? prob.problem_statement ?? prob.description ?? '',
+        ).trim();
         if (pText) promptParts.push(pText);
-        const pLatex = String(prob.canonical_latex ?? prob.expected_latex ?? '').trim();
+        const pLatex = String(prob.canonical_latex ?? prob.expected_latex ?? prob.target_latex ?? '').trim();
         if (pLatex) latexParts.push(pLatex);
       }
     }
@@ -4106,7 +4132,6 @@ async function handlePresanitizedPdfSelected(file) {
     const pdfDoc = await state.pdfjsLib.getDocument({ data: bytes.slice() }).promise;
     const totalPages = pdfDoc.numPages;
     const scale = EXPORT_DPI / 72;
-    const prefix = getNormalizedPrefix(state.idPrefix);
 
     const renderedPages = [];
     const offscreen = document.createElement('canvas');
@@ -4123,9 +4148,9 @@ async function handlePresanitizedPdfSelected(file) {
       await page.render({ canvasContext: offCtx, viewport }).promise;
 
       const jpegBytes = await canvasToJpegBytes(offscreen, EXPORT_JPEG_QUALITY);
-      const numStr = String(pageNumber).padStart(4, '0');
-      const submissionId = `${prefix}-${numStr}`;
-      const pageId = `${submissionId}-P1`;
+      // Neutral transport placeholder — authoritative page_id_detected from /ocr-page replaces it after OCR.
+      const submissionId = 'IMPORTED';
+      const pageId = `IMPORTED-P${pageNumber}`;
       renderedPages.push({
         page_id: pageId,
         submission_id: submissionId,
@@ -4253,21 +4278,20 @@ async function extractTextFromDocxClientSide(file) {
 
 async function autoDraftRubricFromPage1(opts = {}) {
   if (liveState.isDraftingRubric) return false;
+
   const { baseUrl } = getApiConfig();
-  if (!baseUrl || liveState.ocrPages.length === 0) {
+  if (!baseUrl) {
+    console.warn('autoDraftRubricFromPage1: missing API base URL');
+    showInlineError(els.rubricError, 'Enter your API Base URL in Advanced → API Settings first.');
+    tallySet('eye-roll', 'Add your API Base URL under Advanced first.');
+    return false;
+  }
+  if (liveState.ocrPages.length === 0) {
+    console.warn('autoDraftRubricFromPage1: no OCR pages in memory');
+    tallySet('confused', 'No OCR pages in memory yet — read your pages first.');
     return false;
   }
 
-  const { prompt_text, canonical_latex } = extractPromptFromOcrPages(liveState.ocrPages);
-  if (!prompt_text) {
-    showInlineError(
-      els.rubricError,
-      'No problem prompt text found in OCR output yet — paste your prompt or attach a blank PDF/image in Step 2.',
-    );
-    return false;
-  }
-
-  const samplePageId = liveState.ocrPages[0]?.page_id || 'Page 1';
   liveState.isDraftingRubric = true;
   showInlineError(els.rubricError, '');
   showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Drafting starter rubric from your assignment…', false);
@@ -4275,8 +4299,21 @@ async function autoDraftRubricFromPage1(opts = {}) {
   tallySet('thinking', 'Drafting starter rubric from your assignment…');
 
   let nextTallyState = 'confused';
-  let nextTallyLine = 'Finished drafting — double-check the fields below.';
+  let nextTallyLine = "Couldn't find problem text on Page 1 — upload your blank quiz or paste the prompt below.";
+
   try {
+    const { prompt_text, canonical_latex } = extractPromptFromOcrPages(liveState.ocrPages);
+    if (!prompt_text || prompt_text.trim().length < 5) {
+      console.warn('autoDraftRubricFromPage1: empty or too-short prompt_text extracted from OCR', liveState.ocrPages[0]);
+      const msg = "Couldn't find problem text on Page 1 — upload your blank quiz or paste the prompt below.";
+      showInlineError(els.rubricError, msg);
+      showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, msg, true);
+      nextTallyState = 'confused';
+      nextTallyLine = msg;
+      return false;
+    }
+
+    const samplePageId = liveState.ocrPages[0]?.page_id || 'Page 1';
     const parsed = await callGenerateRubricJson({
       prompt_text,
       canonical_latex,
@@ -4312,6 +4349,7 @@ async function autoDraftRubricFromPage1(opts = {}) {
     }
     return true;
   } catch (err) {
+    console.warn('autoDraftRubricFromPage1 failed:', err);
     showInlineError(els.rubricError, formatApiError(err));
     nextTallyState = 'oops';
     nextTallyLine = 'Couldn’t auto-draft a starter rubric — you can load or edit one manually.';
