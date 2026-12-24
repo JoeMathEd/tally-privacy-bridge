@@ -307,25 +307,31 @@
         <div id="rubric-body" class="rubric-body">
           <!-- Optional AI Rubric Drafter -->
           <div class="rubric-draft-box">
-            <label for="rubric-draft-prompt" class="rubric-draft-label">Draft a rubric with Tally <span class="optional">(optional)</span></label>
+            <div class="rubric-draft-head">
+              <label for="rubric-draft-prompt" class="rubric-draft-label">Draft a rubric with Tally <span class="optional">(optional)</span></label>
+              <button id="rubric-autodraft-btn" class="btn btn-ghost btn-sm" type="button" disabled>
+                Auto-draft from Page 1
+              </button>
+            </div>
             <textarea id="rubric-draft-prompt" rows="2" placeholder="Paste your worksheet questions or answer key notes (e.g., 'Problem 1: Simplify 3x + 2x - 4 (2 pts). Problem 2: Explain why...')"></textarea>
             <div class="rubric-draft-bar">
               <label class="btn btn-ghost btn-sm rc-import-label" for="rubric-draft-image-input">
-                Attach problem image (optional)
-                <input id="rubric-draft-image-input" type="file" accept="image/*" />
+                Attach blank assessment (PDF or image)
+                <input id="rubric-draft-image-input" type="file" accept="application/pdf,image/*" />
               </label>
-              <span id="rubric-draft-image-name" class="muted">No image attached</span>
+              <span id="rubric-draft-image-name" class="muted">No file attached</span>
               <button id="rubric-draft-btn" class="btn btn-secondary btn-sm" type="button">
                 Draft Rubric with Tally
               </button>
             </div>
+            <p class="hint rubric-file-note">PDF or image accepted (for Word <code>.docx</code>, save as PDF first).</p>
           </div>
 
           <!-- Rubric toolbar -->
           <div class="rubric-toolbar">
             <div class="rubric-toolbar-left">
               <label class="btn btn-secondary btn-sm rc-import-label" for="rubric-file-input">
-                Load rubric.json
+                Load saved rubric
                 <input id="rubric-file-input" type="file" accept="application/json,.json" />
               </label>
               <button id="rubric-add-problem-btn" class="btn btn-ghost btn-sm" type="button">+ Add Problem</button>
@@ -355,20 +361,34 @@
             </div>
           </div>
 
-          <!-- Live Regrade / Cluster actions -->
-          <div class="action-row rubric-action-row">
-            <button id="rubric-regrade-btn" class="btn btn-primary" type="button" disabled>
-              Regrade (Instant, Zero AI)
-            </button>
-            <button id="rubric-cluster-btn" class="btn btn-secondary" type="button" disabled>
-              Group Open-Ended Responses
-            </button>
-          </div>
+          <!-- Quiet secondary fine-grained actions inside Rubric Editor -->
+          <details class="rubric-secondary-details">
+            <summary class="rubric-secondary-summary">Individual step controls (Regrade / Cluster separately)</summary>
+            <div class="action-row rubric-action-row">
+              <button id="rubric-regrade-btn" class="btn btn-ghost btn-sm" type="button" disabled>
+                Regrade (Instant, Zero AI)
+              </button>
+              <button id="rubric-cluster-btn" class="btn btn-ghost btn-sm" type="button" disabled>
+                Group Open-Ended Responses
+              </button>
+            </div>
+          </details>
 
           <div id="rubric-status-banner" class="ocr-status-banner hidden" role="status" aria-live="polite">
             <span id="rubric-status-text"></span>
           </div>
           <p id="rubric-error" class="inline-error hidden" role="alert"></p>
+        </div>
+
+        <!-- One prominent primary CTA right below the Rubric Editor -->
+        <div class="grade-all-bar">
+          <div>
+            <strong>Ready to grade?</strong>
+            <p class="hint">Runs instant zero-AI grading, then automatically groups any open-ended responses for review.</p>
+          </div>
+          <button id="rubric-grade-all-btn" class="btn btn-primary btn-lg grade-all-btn" type="button" disabled>
+            Grade All Pages →
+          </button>
         </div>
       </section>
 

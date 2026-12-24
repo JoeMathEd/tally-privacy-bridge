@@ -1889,3 +1889,88 @@ h2 {
     width: 100%;
   }
 }
+
+/* ===================================================================== */
+/* Grade All Pages CTA & Rubric Draft Helpers (v12)                      */
+/* ===================================================================== */
+
+.rubric-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rubric-file-note {
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+.rubric-secondary-details {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.rubric-secondary-summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  list-style: none;
+}
+
+.rubric-secondary-summary::-webkit-details-marker {
+  display: none;
+}
+
+.rubric-secondary-summary::before {
+  content: '▸ ';
+  font-size: 0.76rem;
+}
+
+.rubric-secondary-details[open] .rubric-secondary-summary::before {
+  content: '▾ ';
+}
+
+.rubric-secondary-details .rubric-action-row {
+  border-top: none;
+  padding-top: 8px;
+}
+
+.grade-all-bar {
+  margin-top: 4px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+  border: 1.5px solid var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.grade-all-bar strong {
+  display: block;
+  font-size: 1rem;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.grade-all-bar .hint {
+  margin: 0;
+}
+
+.grade-all-btn {
+  padding: 12px 24px;
+  font-size: 1.02rem;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+}
+
+@media (max-width: 680px) {
+  .grade-all-btn {
+    width: 100%;
+  }
+}
