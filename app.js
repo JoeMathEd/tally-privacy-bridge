@@ -3159,7 +3159,7 @@ function updateLiveControls() {
     : 'No OCR pages loaded';
   els.rcOcrChip.classList.toggle('is-ready', hasOcr);
 
-  els.rubricAutodraftBtn.disabled = !hasSanitized || busy;
+  els.rubricAutodraftBtn.disabled = !hasOcr || busy;
   els.rubricDownloadBtn.disabled = !hasRubric;
   els.rubricDraftBtn.disabled = busy;
   els.rubricDraftBtn.textContent = liveState.isDraftingRubric ? 'Drafting…' : 'Draft Rubric with Tally';
@@ -3449,6 +3449,18 @@ function normalizeRubricData(raw) {
   }
   if (raw.rubric && typeof raw.rubric === 'object') {
     return normalizeRubricData(raw.rubric);
+  }
+  // Single ProblemRubric object returned directly by POST /generate-rubric
+  if (
+    raw.problem_id != null ||
+    raw.label != null ||
+    raw.prompt != null ||
+    raw.expected_answer != null ||
+    raw.checkpoints != null ||
+    raw.max_points != null ||
+    raw.points != null
+  ) {
+    return { problems: [normalizeRubricProblem(raw, 0)] };
   }
   throw new Error('Rubric JSON must include a "problems" list.');
 }
@@ -3755,14 +3767,184 @@ function rubricHasManualReview(rubric) {
   });
 }
 
+function extractPromptFromOcrPages(ocrPages) {
+  const pages = Array.isArray(ocrPages) ? ocrPages : [];
+  if (pages.length === 0) {
+    return { prompt_text: '', canonical_latex: '' };
+  }
+
+  // Use the first submission's pages (or just the first page if no submission_id)
+  const firstSub = pages[0]?.submission_id;
+  const samplePages = firstSub
+    ? pages.filter((p) => p?.submission_id === firstSub).slice(0, 3)
+    : [pages[0]];
+
+  const promptParts = [];
+  const latexParts = [];
+
+  for (const page of samplePages) {
+    if (!page || typeof page !== 'object') continue;
+
+    // 1. Direct page-level prompt / problem statement fields
+    if (typeof page.prompt_text === 'string' && page.prompt_text.trim()) {
+      promptParts.push(page.prompt_text.trim());
+    }
+    if (typeof page.canonical_latex === 'string' && page.canonical_latex.trim()) {
+      latexParts.push(page.canonical_latex.trim());
+    }
+
+    // 2. Problem-level statements if present
+    if (Array.isArray(page.problems)) {
+      for (const prob of page.problems) {
+        if (!prob || typeof prob !== 'object') continue;
+        const pText = String(prob.prompt_text ?? prob.prompt ?? prob.problem_statement ?? '').trim();
+        if (pText) promptParts.push(pText);
+        const pLatex = String(prob.canonical_latex ?? prob.expected_latex ?? '').trim();
+        if (pLatex) latexParts.push(pLatex);
+      }
+    }
+
+    // 3. Step-level lines — prioritize step_index === 0 or prompt/statement roles
+    const steps = Array.isArray(page.steps) ? page.steps : Array.isArray(page.annotations) ? page.annotations : [];
+    const primarySteps = steps.filter((s) => {
+      if (!s || typeof s !== 'object') return false;
+      const role = String(s.role ?? s.kind ?? s.step_type ?? s.status ?? '').toLowerCase();
+      return s.step_index === 0 || role.includes('prompt') || role.includes('statement') || s.is_prompt === true;
+    });
+    const candidateSteps = primarySteps.length > 0 ? primarySteps : steps;
+
+    for (const s of candidateSteps) {
+      if (!s || typeof s !== 'object') continue;
+      const t = String(s.text ?? s.ocr_text ?? s.transcription ?? s.prompt_text ?? s.feedback_text ?? '').trim();
+      if (t) promptParts.push(t);
+      const lx = String(s.canonical_latex ?? s.latex ?? '').trim();
+      if (lx) latexParts.push(lx);
+    }
+
+    // 4. Fallback to raw page OCR text fields if nothing structured was found
+    if (promptParts.length === 0) {
+      for (const k of ['raw_text', 'ocr_text', 'transcription', 'text', 'full_text']) {
+        if (typeof page[k] === 'string' && page[k].trim()) {
+          promptParts.push(page[k].trim());
+          break;
+        }
+      }
+    }
+  }
+
+  // Deduplicate exact repeated lines while preserving order
+  const seenP = new Set();
+  const dedupPrompt = promptParts.filter((line) => {
+    if (seenP.has(line)) return false;
+    seenP.add(line);
+    return true;
+  });
+  const seenL = new Set();
+  const dedupLatex = latexParts.filter((line) => {
+    if (seenL.has(line)) return false;
+    seenL.add(line);
+    return true;
+  });
+
+  return {
+    prompt_text: dedupPrompt.join('\n').trim(),
+    canonical_latex: dedupLatex.join(' ; ').trim(),
+  };
+}
+
+async function extractTextFromPdfClientSide(file, maxPages = MAX_BLANK_PDF_PAGES) {
+  if (!state.pdfjsLib) {
+    throw new Error('Local PDF engine is still loading — wait a moment and try again.');
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const pdfDoc = await state.pdfjsLib.getDocument({ data: bytes }).promise;
+  const totalPages = pdfDoc.numPages;
+  const pagesUsed = Math.min(totalPages, maxPages);
+  const pageTexts = [];
+
+  for (let p = 1; p <= pagesUsed; p += 1) {
+    const page = await pdfDoc.getPage(p);
+    const content = await page.getTextContent();
+    const text = (content.items || [])
+      .map((item) => (typeof item.str === 'string' ? item.str : ''))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (text) pageTexts.push(text);
+  }
+
+  return {
+    text: pageTexts.join('\n').trim(),
+    pagesUsed,
+    totalPages,
+  };
+}
+
+async function ocrSingleImageForRubric(blob, fileName, widthPx = 0, heightPx = 0) {
+  const { baseUrl } = getApiConfig();
+  const form = new FormData();
+  form.append('file', blob, fileName || 'rubric_sample.jpg');
+  form.append('page_id', 'RUBRIC-SAMPLE-P1');
+  form.append('submission_id', 'RUBRIC-SAMPLE');
+  form.append('page_offset', '1');
+  form.append('width_px', String(widthPx || 0));
+  form.append('height_px', String(heightPx || 0));
+
+  const resp = await fetch(`${baseUrl}/ocr-page`, {
+    method: 'POST',
+    headers: buildApiHeaders(false),
+    body: form,
+  });
+  const bodyText = await resp.text();
+  if (!resp.ok) {
+    throw new Error(formatApiError(null, resp.status, bodyText));
+  }
+  return JSON.parse(bodyText);
+}
+
+async function callGenerateRubricJson({ prompt_text, canonical_latex = '', target_total_points = null }) {
+  const { baseUrl } = getApiConfig();
+  const payload = {
+    prompt_text: String(prompt_text ?? '').trim(),
+    canonical_latex: String(canonical_latex ?? '').trim(),
+    target_total_points:
+      typeof target_total_points === 'number' && Number.isFinite(target_total_points)
+        ? target_total_points
+        : null,
+  };
+  if (!payload.prompt_text) {
+    throw new Error('Could not find problem text to send to /generate-rubric.');
+  }
+
+  const resp = await fetch(`${baseUrl}/generate-rubric`, {
+    method: 'POST',
+    headers: buildApiHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  const bodyText = await resp.text();
+  if (!resp.ok) {
+    throw new Error(formatApiError(null, resp.status, bodyText));
+  }
+  return JSON.parse(bodyText);
+}
+
 async function autoDraftRubricFromPage1(opts = {}) {
   if (liveState.isDraftingRubric) return false;
   const { baseUrl } = getApiConfig();
-  if (!baseUrl || liveState.sanitizedPages.length === 0) {
+  if (!baseUrl || liveState.ocrPages.length === 0) {
     return false;
   }
 
-  const samplePage = liveState.sanitizedPages[0];
+  const { prompt_text, canonical_latex } = extractPromptFromOcrPages(liveState.ocrPages);
+  if (!prompt_text) {
+    showInlineError(
+      els.rubricError,
+      'No problem prompt text found in OCR output yet — paste your prompt or attach a blank PDF/image in Step 2.',
+    );
+    return false;
+  }
+
+  const samplePageId = liveState.ocrPages[0]?.page_id || 'Page 1';
   liveState.isDraftingRubric = true;
   showInlineError(els.rubricError, '');
   showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Drafting starter rubric from your assignment…', false);
@@ -3770,30 +3952,18 @@ async function autoDraftRubricFromPage1(opts = {}) {
   tallySet('thinking', 'Drafting starter rubric from your assignment…');
 
   try {
-    const form = new FormData();
-    form.append(
-      'prompt',
-      'This is an anonymized sample student page from the assessment (ignore student handwriting/errors and student work). Extract the assessment problem structure, point values, grading_mode (cas vs manual_review), and expected answer key.',
-    );
-    form.append('file', samplePage.jpegBlob, samplePage.fileName);
-
-    const resp = await fetch(`${baseUrl}/generate-rubric`, {
-      method: 'POST',
-      headers: buildApiHeaders(false),
-      body: form,
+    const parsed = await callGenerateRubricJson({
+      prompt_text,
+      canonical_latex,
+      target_total_points: null,
     });
-    const bodyText = await resp.text();
-    if (!resp.ok) {
-      throw new Error(formatApiError(null, resp.status, bodyText));
-    }
-    const parsed = JSON.parse(bodyText);
     liveState.rubric = normalizeRubricData(parsed);
     liveState.rubricFileName = 'rubric_starter.json';
     renderRubricEditor();
     showStatusBanner(
       els.rubricStatusBanner,
       els.rubricStatusText,
-      `Drafted a starter rubric (${liveState.rubric.problems.length} problem${liveState.rubric.problems.length === 1 ? '' : 's'}) from ${samplePage.page_id}. Review it, then click Grade All Pages →.`,
+      `Drafted a starter rubric (${liveState.rubric.problems.length} problem${liveState.rubric.problems.length === 1 ? '' : 's'}) from ${samplePageId}. Review it, then click Grade All Pages →.`,
       false,
     );
     tallySet('impressed', 'Starter rubric drafted! Give it a quick look and hit Grade All Pages.');
@@ -3938,64 +4108,81 @@ async function runDraftRubric() {
     return;
   }
 
-  const promptText = els.rubricDraftPrompt.value.trim();
-  const imageFile = liveState.rubricDraftImageFile;
-  if (!promptText && !imageFile) {
-    showInlineError(els.rubricError, 'Enter worksheet notes or attach a problem image before drafting a rubric.');
-    tallySet('eye-roll', 'Give me a question prompt or image first!');
+  const typedPrompt = els.rubricDraftPrompt.value.trim();
+  const attachedFile = liveState.rubricDraftImageFile;
+  if (!typedPrompt && !attachedFile) {
+    showInlineError(els.rubricError, 'Enter worksheet notes or attach a blank PDF/image before drafting a rubric.');
+    tallySet('eye-roll', 'Give me a question prompt, PDF, or image first!');
     return;
   }
 
   liveState.isDraftingRubric = true;
   showInlineError(els.rubricError, '');
-  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, '');
+  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, '', false);
   updateLiveControls();
   tallySet('thinking', 'Drafting your rubric…');
 
-  let pdfNote = '';
+  let sourceNote = '';
+  let promptTextToSend = typedPrompt;
+  let canonicalLatexToSend = '';
+
   try {
-    let resp;
-    if (imageFile) {
-      let uploadBlob = imageFile;
-      let uploadName = imageFile.name;
-      const isPdf = imageFile.type === 'application/pdf' || imageFile.name.toLowerCase().endsWith('.pdf');
+    if (attachedFile) {
+      const isPdf = attachedFile.type === 'application/pdf' || attachedFile.name.toLowerCase().endsWith('.pdf');
+      let extractedFromFile = '';
+
       if (isPdf) {
-        showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Converting blank PDF pages in your browser…', false);
-        const converted = await convertPdfToSingleJpegBlob(imageFile);
-        uploadBlob = converted.blob;
-        uploadName = converted.fileName;
-        if (converted.totalPages > converted.pagesUsed) {
-          pdfNote = ` (Used first ${converted.pagesUsed} of ${converted.totalPages} PDF pages.)`;
+        // Fast path: client-side PDF text extraction (zero OCR cost)
+        showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Reading text from your PDF in the browser…', false);
+        const pdfTextResult = await extractTextFromPdfClientSide(attachedFile, MAX_BLANK_PDF_PAGES);
+        if (pdfTextResult.totalPages > pdfTextResult.pagesUsed) {
+          sourceNote = ` (Used first ${pdfTextResult.pagesUsed} of ${pdfTextResult.totalPages} PDF pages.)`;
         }
+        if (pdfTextResult.text.length >= 20) {
+          extractedFromFile = pdfTextResult.text;
+        } else {
+          // Scanned PDF fallback: stitch to JPEG and run through verified /ocr-page first
+          showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Scanned PDF detected — reading page text with Tally…', false);
+          const converted = await convertPdfToSingleJpegBlob(attachedFile);
+          const ocrData = await ocrSingleImageForRubric(converted.blob, converted.fileName);
+          const ext = extractPromptFromOcrPages([ocrData]);
+          extractedFromFile = ext.prompt_text;
+          canonicalLatexToSend = ext.canonical_latex;
+        }
+      } else {
+        // Image upload: run through verified /ocr-page first to extract prompt_text
+        showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Reading text from your image with Tally…', false);
+        const ocrData = await ocrSingleImageForRubric(attachedFile, attachedFile.name);
+        const ext = extractPromptFromOcrPages([ocrData]);
+        extractedFromFile = ext.prompt_text;
+        canonicalLatexToSend = ext.canonical_latex;
       }
-      const form = new FormData();
-      if (promptText) form.append('prompt', promptText);
-      form.append('file', uploadBlob, uploadName);
-      resp = await fetch(`${baseUrl}/generate-rubric`, {
-        method: 'POST',
-        headers: buildApiHeaders(false),
-        body: form,
-      });
-    } else {
-      resp = await fetch(`${baseUrl}/generate-rubric`, {
-        method: 'POST',
-        headers: buildApiHeaders(true),
-        body: JSON.stringify({ prompt: promptText }),
-      });
+
+      if (typedPrompt && extractedFromFile) {
+        promptTextToSend = `${typedPrompt}\n\n${extractedFromFile}`;
+      } else {
+        promptTextToSend = extractedFromFile || typedPrompt;
+      }
     }
 
-    const bodyText = await resp.text();
-    if (!resp.ok) {
-      throw new Error(formatApiError(null, resp.status, bodyText));
+    if (!promptTextToSend.trim()) {
+      throw new Error('Could not extract problem text from that file — try pasting the prompt text above.');
     }
-    const parsed = JSON.parse(bodyText);
+
+    showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Drafting rubric from extracted problem text…', false);
+    const parsed = await callGenerateRubricJson({
+      prompt_text: promptTextToSend,
+      canonical_latex: canonicalLatexToSend,
+      target_total_points: null,
+    });
+
     liveState.rubric = normalizeRubricData(parsed);
     liveState.rubricFileName = 'rubric_draft.json';
     renderRubricEditor();
     showStatusBanner(
       els.rubricStatusBanner,
       els.rubricStatusText,
-      `Drafted ${liveState.rubric.problems.length} problem${liveState.rubric.problems.length === 1 ? '' : 's'}.${pdfNote} Review points and expected answers before grading.`,
+      `Drafted ${liveState.rubric.problems.length} problem${liveState.rubric.problems.length === 1 ? '' : 's'}.${sourceNote} Review points and expected answers before grading.`,
       false,
     );
     tallySet('impressed', 'Rubric drafted! Double-check the expected answers.');
