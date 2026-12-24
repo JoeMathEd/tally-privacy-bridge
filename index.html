@@ -10,6 +10,12 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <!-- Full-width sticky Tally hero/message bar (stays visible while scrolling) -->
+  <div id="tally-sticky-bar" class="tally-sticky-bar" role="region" aria-label="Tally assistant">
+    <div class="container tally-sticky-inner">
+      <div id="tally-companion-mount" class="tally-slot tally-slot-hero" aria-label="Tally assistant"></div>
+    </div>
+  </div>
   <header class="site-header">
     <div class="container header-inner">
       <div class="brand">
@@ -21,7 +27,6 @@
       </div>
 
       <div class="header-right">
-        <div id="tally-companion-mount" class="tally-slot" aria-label="Tally assistant"></div>
         <button id="advanced-toggle" class="btn btn-ghost btn-sm gear-btn" type="button" aria-expanded="false" aria-controls="advanced-drawer" title="Advanced settings">
           <span aria-hidden="true">⚙</span> Advanced
         </button>
@@ -137,6 +142,14 @@
           <div id="pdf-summary" class="pill hidden"></div>
         </div>
         <p id="pdf-error" class="inline-error hidden" role="alert"></p>
+
+        <div class="presanitized-row">
+          <label class="presanitized-label" for="presanitized-pdf-input">
+            <input id="presanitized-pdf-input" type="file" accept="application/pdf,.pdf" />
+            <span>Already sanitized? Upload <code>sanitized_*.pdf</code> to skip straight to Tally</span>
+          </label>
+          <span id="presanitized-status" class="muted"></span>
+        </div>
 
         <div class="settings-grid" style="margin-top: 18px;">
           <div class="field">
@@ -316,15 +329,15 @@
             <textarea id="rubric-draft-prompt" rows="2" placeholder="Paste your worksheet questions or answer key notes (e.g., 'Problem 1: Simplify 3x + 2x - 4 (2 pts). Problem 2: Explain why...')"></textarea>
             <div class="rubric-draft-bar">
               <label class="btn btn-ghost btn-sm rc-import-label" for="rubric-draft-image-input">
-                Attach blank assessment (PDF or image)
-                <input id="rubric-draft-image-input" type="file" accept="application/pdf,image/*" />
+                Attach blank assessment (PDF, image, .tex, or .docx)
+                <input id="rubric-draft-image-input" type="file" accept="application/pdf,image/*,.tex,.docx" />
               </label>
               <span id="rubric-draft-image-name" class="muted">No file attached</span>
               <button id="rubric-draft-btn" class="btn btn-secondary btn-sm" type="button">
                 Draft Rubric with Tally
               </button>
             </div>
-            <p class="hint rubric-file-note">PDF or image accepted (for Word <code>.docx</code>, save as PDF first).</p>
+            <p class="hint rubric-file-note">PDF, image, <code>.tex</code>, or <code>.docx</code> accepted — all extracted locally in your browser.</p>
           </div>
 
           <!-- Rubric toolbar -->

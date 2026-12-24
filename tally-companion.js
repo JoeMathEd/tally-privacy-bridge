@@ -183,6 +183,8 @@
     mountEl.innerHTML = '';
     mountEl.classList.add('tally-slot');
     mountEl.classList.toggle('is-hidden', !visible);
+    const stickyBar = mountEl.closest('.tally-sticky-bar');
+    if (stickyBar) stickyBar.classList.toggle('is-hidden', !visible);
 
     const avatarWrap = document.createElement('div');
     avatarWrap.className = 'tally-avatar';
@@ -190,8 +192,8 @@
     imgEl = document.createElement('img');
     imgEl.className = 'tally-img';
     imgEl.alt = 'Tally assistant';
-    imgEl.width = 48;
-    imgEl.height = 48;
+    imgEl.width = 56;
+    imgEl.height = 56;
 
     fallbackEl = document.createElement('div');
     fallbackEl.className = 'tally-fallback hidden';
@@ -268,6 +270,8 @@
     saveVisiblePreference(visible);
     if (mountEl) {
       mountEl.classList.toggle('is-hidden', !visible);
+      const stickyBar = mountEl.closest('.tally-sticky-bar');
+      if (stickyBar) stickyBar.classList.toggle('is-hidden', !visible);
     }
     if (visible) {
       resetIdleTimer();

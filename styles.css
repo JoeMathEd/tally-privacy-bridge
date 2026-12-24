@@ -1974,3 +1974,108 @@ h2 {
     width: 100%;
   }
 }
+
+/* ===================================================================== */
+/* Full-Width Sticky Tally Hero Bar & Pre-Sanitized Upload Row (v13)     */
+/* ===================================================================== */
+
+.tally-sticky-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+
+.tally-sticky-bar.is-hidden {
+  display: none;
+}
+
+.tally-sticky-inner {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.tally-slot.tally-slot-hero {
+  width: 100%;
+  max-width: none;
+  min-height: 62px;
+  padding: 6px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: linear-gradient(90deg, #f8fafc 0%, #eff6ff 55%, #f0fdf4 100%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.tally-slot-hero .tally-avatar {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+}
+
+.tally-slot-hero .tally-img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.tally-slot-hero .tally-quip {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.presanitized-row {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.presanitized-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.presanitized-label:hover {
+  text-decoration: underline;
+}
+
+.presanitized-label input[type="file"] {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .tally-slot.tally-slot-hero {
+    min-height: 50px;
+    padding: 5px 10px;
+    gap: 10px;
+  }
+
+  .tally-slot-hero .tally-avatar,
+  .tally-slot-hero .tally-img {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
+  }
+
+  .tally-slot-hero .tally-quip {
+    font-size: 0.9rem;
+  }
+}

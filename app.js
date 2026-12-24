@@ -111,6 +111,8 @@ const els = {
 
   // Tab 1: Redact
   pdfInput: document.getElementById('pdf-input'),
+  presanitizedPdfInput: document.getElementById('presanitized-pdf-input'),
+  presanitizedStatus: document.getElementById('presanitized-status'),
   fileName: document.getElementById('file-name'),
   pdfSummary: document.getElementById('pdf-summary'),
   pdfError: document.getElementById('pdf-error'),
@@ -1405,6 +1407,7 @@ async function runSanitization() {
     els.doneSummary.textContent =
       `Names hidden! ${totalPages} anonymized page${totalPages === 1 ? '' : 's'} ready (${chunkCount} student${chunkCount === 1 ? '' : 's'}).`;
 
+    setProgress(totalPages, totalPages, `Done! ${totalPages} anonymized page${totalPages === 1 ? '' : 's'} ready.`);
     updateDownloadStepUI();
     els.doneBanner.classList.remove('hidden');
     els.ocrRunBtn.focus();
@@ -3210,6 +3213,7 @@ async function runLiveOcr() {
   const orderedResults = new Array(total);
   let nextIndex = 0;
   let completed = 0;
+  let inFlight = 0;
   let reviewFlagCount = 0;
   let firstError = null;
   const signal = liveState.ocrAbortController.signal;
@@ -3225,6 +3229,12 @@ async function runLiveOcr() {
       if (i >= total) return;
 
       const p = liveState.sanitizedPages[i];
+      inFlight += 1;
+      setOcrProgress(
+        completed,
+        total,
+        `Reading ${inFlight} page${inFlight === 1 ? '' : 's'} in parallel · ${completed} of ${total} done…`,
+      );
       const form = new FormData();
       form.append('file', p.jpegBlob, p.fileName);
       form.append('page_id', p.page_id);
@@ -3242,6 +3252,7 @@ async function runLiveOcr() {
           signal,
         });
       } catch (err) {
+        inFlight = Math.max(0, inFlight - 1);
         if (err && err.name === 'AbortError') return;
         firstError = firstError || new Error(formatApiError(err));
         liveState.ocrAbortController.abort();
@@ -3250,6 +3261,7 @@ async function runLiveOcr() {
 
       const bodyText = await resp.text();
       if (!resp.ok) {
+        inFlight = Math.max(0, inFlight - 1);
         firstError = firstError || new Error(formatApiError(null, resp.status, bodyText));
         liveState.ocrAbortController.abort();
         return;
@@ -3259,6 +3271,7 @@ async function runLiveOcr() {
       try {
         data = JSON.parse(bodyText);
       } catch {
+        inFlight = Math.max(0, inFlight - 1);
         firstError = firstError || new Error(`Invalid JSON returned for ${p.page_id}.`);
         liveState.ocrAbortController.abort();
         return;
@@ -3272,6 +3285,7 @@ async function runLiveOcr() {
         rendered_height_px: data.rendered_height_px ?? p.height_px,
       };
       orderedResults[i] = normalizedPage;
+      inFlight = Math.max(0, inFlight - 1);
       completed += 1;
       liveState.ocrPages = orderedResults.filter(Boolean);
 
@@ -3282,8 +3296,12 @@ async function runLiveOcr() {
         (Number.isFinite(conf) && conf < 0.75);
       if (flagged) reviewFlagCount += 1;
 
-      setOcrProgress(completed, total, `Reading page ${completed} of ${total} complete…`);
-      tallySet(completed % 2 === 0 ? 'focused' : 'thinking', `Finished ${completed} of ${total} pages…`);
+      const labelText =
+        inFlight > 0
+          ? `Reading ${inFlight} page${inFlight === 1 ? '' : 's'} in parallel · ${completed} of ${total} done…`
+          : `Reading page ${completed} of ${total} complete…`;
+      setOcrProgress(completed, total, labelText);
+      tallySet(completed % 2 === 0 ? 'focused' : 'thinking', labelText);
     }
   }
 
@@ -3410,22 +3428,117 @@ async function importOcrJsonFile(file) {
   }
 }
 
+function extractExpectedAnswerFromCheckpoints(obj) {
+  const lists = [obj.checkpoints, obj.steps, obj.rubric_steps];
+  for (const list of lists) {
+    if (!Array.isArray(list) || list.length === 0) continue;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const item = list[i];
+      if (!item || typeof item !== 'object') continue;
+      const val =
+        item.expected_answer ??
+        item.canonical_latex ??
+        item.target_latex ??
+        item.answer_latex ??
+        item.final_answer ??
+        item.expected_latex ??
+        item.expression ??
+        '';
+      if (String(val).trim()) return String(val).trim();
+    }
+  }
+  return '';
+}
+
+const rawRubricMetaMap = new WeakMap();
+
 function normalizeRubricProblem(raw, idx) {
   const obj = raw && typeof raw === 'object' ? { ...raw } : {};
+  const rawKeys = new Set(Object.keys(obj));
   const problemId = String(obj.problem_id ?? obj.id ?? idx + 1);
   const modeRaw = String(obj.grading_mode ?? obj.mode ?? 'cas').toLowerCase();
   const gradingMode = modeRaw === 'manual_review' || modeRaw === 'manual' ? 'manual_review' : 'cas';
-  return {
+  const promptVal =
+    obj.problem_text ??
+    obj.prompt_text ??
+    obj.prompt ??
+    obj.description ??
+    obj.problem_statement ??
+    obj.title ??
+    obj.question ??
+    '';
+  const directAnswer =
+    obj.canonical_latex ??
+    obj.expected_answer ??
+    obj.target_latex ??
+    obj.answer_latex ??
+    obj.final_answer ??
+    obj.expected_latex ??
+    obj.answer ??
+    '';
+  const expectedVal = String(directAnswer).trim() || extractExpectedAnswerFromCheckpoints(obj);
+  const pointsVal = obj.total_points ?? obj.max_points ?? obj.points ?? 1;
+  const normalized = {
     ...obj,
     problem_id: problemId,
-    label: String(obj.label ?? `Problem ${problemId}`),
-    prompt: String(obj.prompt ?? obj.question ?? ''),
-    expected_answer: String(obj.expected_answer ?? obj.answer ?? ''),
-    points: obj.points ?? obj.max_points ?? 1,
+    label: String(obj.label ?? obj.title ?? `Problem ${problemId}`),
+    prompt: String(promptVal),
+    expected_answer: String(expectedVal),
+    points: pointsVal,
     numeric_tolerance: obj.numeric_tolerance ?? obj.tolerance ?? 0.01,
     unit_penalty_ratio: obj.unit_penalty_ratio ?? 0.25,
     grading_mode: gradingMode,
   };
+  rawRubricMetaMap.set(normalized, { rawObj: obj, rawKeys });
+  return normalized;
+}
+
+function buildApiRubricPayload(rubricState = liveState.rubric) {
+  const problems = Array.isArray(rubricState?.problems) ? rubricState.problems : [];
+  const rubrics = {};
+
+  problems.forEach((p, idx) => {
+    const key = String(p.problem_id ?? idx + 1).trim() || String(idx + 1);
+    const meta = rawRubricMetaMap.get(p);
+    const rawKeys = meta ? meta.rawKeys : new Set();
+    const base = meta ? { ...meta.rawObj } : {};
+
+    // Start from the original raw backend ProblemRubric so valid fields like
+    // checkpoints, table_targets, numeric_tolerance, unit_penalty_ratio stay verbatim.
+    // Strip UI-only synthetic keys that were not in the backend schema (extra="forbid").
+    const uiOnlyKeys = ['prompt', 'expected_answer', 'points', 'label', 'grading_mode', 'problem_id', 'id', 'max_points', 'prompt_text'];
+    for (const k of uiOnlyKeys) {
+      if (!rawKeys.has(k)) {
+        delete base[k];
+      }
+    }
+
+    // Write canonical required Pydantic fields with latest teacher edits
+    base.problem_text = String(p.prompt ?? base.problem_text ?? '').trim();
+    base.canonical_latex = String(p.expected_answer ?? base.canonical_latex ?? '').trim();
+    const parsedPts = Number(p.points ?? base.total_points ?? 1);
+    base.total_points = Number.isFinite(parsedPts) ? parsedPts : 1;
+
+    // Update optional numeric/mode fields ONLY if they already exist in the raw schema
+    if (rawKeys.has('problem_id')) {
+      base.problem_id = key;
+    }
+    if (rawKeys.has('numeric_tolerance')) {
+      const n = Number(p.numeric_tolerance);
+      if (Number.isFinite(n)) base.numeric_tolerance = n;
+    }
+    if (rawKeys.has('unit_penalty_ratio')) {
+      const n = Number(p.unit_penalty_ratio);
+      if (Number.isFinite(n)) base.unit_penalty_ratio = n;
+    }
+    if (rawKeys.has('grading_mode')) {
+      base.grading_mode = p.grading_mode === 'manual_review' ? 'manual_review' : 'cas';
+    }
+
+    rubrics[key] = base;
+  });
+
+  return { rubrics };
 }
 
 function normalizeRubricData(raw) {
@@ -3434,6 +3547,12 @@ function normalizeRubricData(raw) {
   }
   if (Array.isArray(raw)) {
     return { problems: raw.map((p, idx) => normalizeRubricProblem(p, idx)) };
+  }
+  if (raw.rubrics && typeof raw.rubrics === 'object' && !Array.isArray(raw.rubrics)) {
+    const entries = Object.entries(raw.rubrics).map(([k, v], idx) =>
+      normalizeRubricProblem({ problem_id: k, ...(v && typeof v === 'object' ? v : {}) }, idx),
+    );
+    return { problems: entries };
   }
   if (Array.isArray(raw.problems)) {
     return {
@@ -3452,17 +3571,20 @@ function normalizeRubricData(raw) {
   }
   // Single ProblemRubric object returned directly by POST /generate-rubric
   if (
+    raw.problem_text != null ||
     raw.problem_id != null ||
     raw.label != null ||
     raw.prompt != null ||
     raw.expected_answer != null ||
+    raw.canonical_latex != null ||
     raw.checkpoints != null ||
+    raw.total_points != null ||
     raw.max_points != null ||
     raw.points != null
   ) {
     return { problems: [normalizeRubricProblem(raw, 0)] };
   }
-  throw new Error('Rubric JSON must include a "problems" list.');
+  throw new Error('Rubric JSON must include a "problems" or "rubrics" field.');
 }
 
 function syncRawRubricTextarea() {
@@ -3928,6 +4050,168 @@ async function callGenerateRubricJson({ prompt_text, canonical_latex = '', targe
   return JSON.parse(bodyText);
 }
 
+
+async function handlePresanitizedPdfSelected(file) {
+  if (!file) return;
+  showInlineError(els.pdfError, '');
+  if (!state.pdfjsLib) {
+    showInlineError(els.pdfError, 'Local PDF engine is still loading — wait a moment and try again.');
+    return;
+  }
+
+  try {
+    els.presanitizedStatus.textContent = 'Loading sanitized PDF…';
+    tallySet('focused', 'Loading your pre-sanitized PDF…');
+    const arrayBuffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+    const pdfDoc = await state.pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+    const totalPages = pdfDoc.numPages;
+    const scale = EXPORT_DPI / 72;
+    const prefix = getNormalizedPrefix(state.idPrefix);
+
+    const renderedPages = [];
+    const offscreen = document.createElement('canvas');
+    const offCtx = offscreen.getContext('2d', { alpha: false });
+
+    for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
+      els.presanitizedStatus.textContent = `Preparing page ${pageNumber} of ${totalPages}…`;
+      const page = await pdfDoc.getPage(pageNumber);
+      const viewport = page.getViewport({ scale });
+      offscreen.width = Math.max(1, Math.round(viewport.width));
+      offscreen.height = Math.max(1, Math.round(viewport.height));
+      offCtx.fillStyle = '#ffffff';
+      offCtx.fillRect(0, 0, offscreen.width, offscreen.height);
+      await page.render({ canvasContext: offCtx, viewport }).promise;
+
+      const jpegBytes = await canvasToJpegBytes(offscreen, EXPORT_JPEG_QUALITY);
+      const numStr = String(pageNumber).padStart(4, '0');
+      const submissionId = `${prefix}-${numStr}`;
+      const pageId = `${submissionId}-P1`;
+      renderedPages.push({
+        page_id: pageId,
+        submission_id: submissionId,
+        page_offset: 1,
+        chunk_index: pageNumber,
+        jpegBlob: new Blob([jpegBytes], { type: 'image/jpeg' }),
+        width_px: offscreen.width,
+        height_px: offscreen.height,
+        fileName: `${pageId}.jpg`,
+      });
+    }
+
+    const stem = getFileStem(file.name).replace(/^sanitized_/, '');
+    state.fileName = file.name;
+    state.fileStem = stem || 'document';
+    state.lastPdfBlob = new Blob([bytes], { type: 'application/pdf' });
+    state.lastPdfName = file.name;
+    state.lastPdfUrl = URL.createObjectURL(state.lastPdfBlob);
+    liveState.sanitizedPages = renderedPages;
+    liveState.ocrPages = [];
+
+    // Also pre-load PDF bytes into Step 3 for convenience
+    try {
+      await handleFbPdfSelected(file);
+    } catch {
+      // Non-fatal if Step 3 preview isn't ready yet
+    }
+
+    els.pdfOutName.textContent = file.name;
+    els.csvOutName.textContent = `lookup_${state.fileStem}.csv`;
+    els.doneSummary.textContent =
+      `Loaded! ${totalPages} pre-sanitized page${totalPages === 1 ? '' : 's'} ready to send to Tally.`;
+    els.doneBanner.classList.remove('hidden');
+    els.progressWrap.classList.remove('hidden');
+    setProgress(totalPages, totalPages, `Done! ${totalPages} pre-sanitized page${totalPages === 1 ? '' : 's'} ready.`);
+    els.presanitizedStatus.textContent = `Ready (${totalPages} page${totalPages === 1 ? '' : 's'})`;
+    updateLiveControls();
+    els.ocrRunBtn.focus();
+    tallySet('wave', `Loaded ${totalPages} pre-sanitized page${totalPages === 1 ? '' : 's'}! Click Send Pages to Tally.`);
+  } catch (err) {
+    els.presanitizedStatus.textContent = '';
+    showInlineError(els.pdfError, `Could not load sanitized PDF: ${err.message}`);
+    tallySet('oops', 'Couldn’t open that sanitized PDF — check the file and try again.');
+  }
+}
+
+async function extractTextFromDocxClientSide(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+
+  // Locate End of Central Directory record (0x06054b50)
+  let eocdOffset = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new Error('This file does not appear to be a valid .docx archive.');
+  }
+
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+  const cdSize = view.getUint32(eocdOffset + 12, true);
+  const decoder = new TextDecoder('utf-8');
+
+  let pos = cdOffset;
+  let xmlBytes = null;
+
+  while (pos + 46 <= cdOffset + cdSize && pos + 46 <= buf.length) {
+    if (view.getUint32(pos, true) !== 0x02014b50) break;
+    const compression = view.getUint16(pos + 10, true);
+    const compSize = view.getUint32(pos + 20, true);
+    const nameLen = view.getUint16(pos + 28, true);
+    const extraLen = view.getUint16(pos + 30, true);
+    const commentLen = view.getUint16(pos + 32, true);
+    const localOffset = view.getUint32(pos + 42, true);
+
+    const name = decoder.decode(buf.subarray(pos + 46, pos + 46 + nameLen));
+    pos += 46 + nameLen + extraLen + commentLen;
+
+    if (name !== 'word/document.xml') continue;
+
+    if (localOffset + 30 > buf.length || view.getUint32(localOffset, true) !== 0x04034b50) {
+      throw new Error('Corrupt .docx local header for word/document.xml.');
+    }
+    const localNameLen = view.getUint16(localOffset + 26, true);
+    const localExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const compSlice = buf.subarray(dataStart, dataStart + compSize);
+
+    if (compression === 0) {
+      xmlBytes = compSlice;
+    } else if (compression === 8) {
+      if (typeof DecompressionStream !== 'function') {
+        throw new Error('Your browser does not support built-in .docx unzipping — save the Word file as PDF first.');
+      }
+      const ds = new DecompressionStream('deflate-raw');
+      const writer = ds.writable.getWriter();
+      writer.write(compSlice);
+      writer.close();
+      xmlBytes = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+    } else {
+      throw new Error(`Unsupported .docx compression method (${compression}) — save as PDF first.`);
+    }
+    break;
+  }
+
+  if (!xmlBytes) {
+    throw new Error('Could not find word/document.xml inside this .docx file.');
+  }
+
+  const xmlText = decoder.decode(xmlBytes);
+  const parser = new DOMParser();
+  const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
+  const paragraphs = Array.from(xmlDoc.getElementsByTagName('w:p'));
+  const lines = [];
+  for (const p of paragraphs) {
+    const runs = Array.from(p.getElementsByTagName('w:t'));
+    const line = runs.map((r) => r.textContent || '').join('').trim();
+    if (line) lines.push(line);
+  }
+  return lines.join('\n').trim();
+}
+
 async function autoDraftRubricFromPage1(opts = {}) {
   if (liveState.isDraftingRubric) return false;
   const { baseUrl } = getApiConfig();
@@ -3951,33 +4235,52 @@ async function autoDraftRubricFromPage1(opts = {}) {
   updateLiveControls();
   tallySet('thinking', 'Drafting starter rubric from your assignment…');
 
+  let nextTallyState = 'confused';
+  let nextTallyLine = 'Finished drafting — double-check the fields below.';
   try {
     const parsed = await callGenerateRubricJson({
       prompt_text,
       canonical_latex,
       target_total_points: null,
     });
+    console.debug('Rubric payload:', parsed);
     liveState.rubric = normalizeRubricData(parsed);
     liveState.rubricFileName = 'rubric_starter.json';
     renderRubricEditor();
-    showStatusBanner(
-      els.rubricStatusBanner,
-      els.rubricStatusText,
-      `Drafted a starter rubric (${liveState.rubric.problems.length} problem${liveState.rubric.problems.length === 1 ? '' : 's'}) from ${samplePageId}. Review it, then click Grade All Pages →.`,
-      false,
-    );
-    tallySet('impressed', 'Starter rubric drafted! Give it a quick look and hit Grade All Pages.');
+    const count = liveState.rubric.problems.length;
+    const hasContent = liveState.rubric.problems.some((p) => p.prompt || p.expected_answer);
+    if (count > 0 && hasContent) {
+      showStatusBanner(
+        els.rubricStatusBanner,
+        els.rubricStatusText,
+        `Drafted a starter rubric (${count} problem${count === 1 ? '' : 's'}) from ${samplePageId}. Review it, then click Grade All Pages →.`,
+        false,
+      );
+      nextTallyState = 'happy';
+      nextTallyLine = 'Starter rubric drafted! Give it a quick look and hit Grade All Pages.';
+    } else {
+      showStatusBanner(
+        els.rubricStatusBanner,
+        els.rubricStatusText,
+        `Starter rubric came back sparse (${count} problem${count === 1 ? '' : 's'}). Check Raw JSON or edit the fields below.`,
+        true,
+      );
+      nextTallyState = 'confused';
+      nextTallyLine = 'Rubric looks a bit sparse — peek at Raw JSON or tweak the fields below.';
+    }
     if (opts.silentSwitch) {
       switchTab('review');
     }
     return true;
   } catch (err) {
     showInlineError(els.rubricError, formatApiError(err));
-    tallySet('oops', 'Couldn’t auto-draft a starter rubric — you can load or edit one manually.');
+    nextTallyState = 'oops';
+    nextTallyLine = 'Couldn’t auto-draft a starter rubric — you can load or edit one manually.';
     return false;
   } finally {
     liveState.isDraftingRubric = false;
     updateLiveControls();
+    tallySet(nextTallyState, nextTallyLine);
   }
 }
 
@@ -4008,7 +4311,7 @@ async function runGradeAllPages() {
       headers: buildApiHeaders(true),
       body: JSON.stringify({
         ocr_pages: liveState.ocrPages,
-        rubric: liveState.rubric,
+        rubric: buildApiRubricPayload(),
       }),
     });
     const regradeText = await regradeResp.text();
@@ -4049,7 +4352,7 @@ async function runGradeAllPages() {
         headers: buildApiHeaders(true),
         body: JSON.stringify({
           ocr_pages: liveState.ocrPages,
-          rubric: liveState.rubric,
+          rubric: buildApiRubricPayload(),
         }),
       });
       const clusterText = await clusterResp.text();
@@ -4123,15 +4426,26 @@ async function runDraftRubric() {
   tallySet('thinking', 'Drafting your rubric…');
 
   let sourceNote = '';
+  let nextTallyState = 'confused';
+  let nextTallyLine = 'Finished drafting — double-check the fields below.';
   let promptTextToSend = typedPrompt;
   let canonicalLatexToSend = '';
 
   try {
     if (attachedFile) {
-      const isPdf = attachedFile.type === 'application/pdf' || attachedFile.name.toLowerCase().endsWith('.pdf');
+      const lowerName = attachedFile.name.toLowerCase();
+      const isPdf = attachedFile.type === 'application/pdf' || lowerName.endsWith('.pdf');
+      const isTex = lowerName.endsWith('.tex') || attachedFile.type === 'application/x-tex';
+      const isDocx = lowerName.endsWith('.docx') || attachedFile.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
       let extractedFromFile = '';
 
-      if (isPdf) {
+      if (isTex) {
+        showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Reading LaTeX text from your .tex file…', false);
+        extractedFromFile = (await attachedFile.text()).trim();
+      } else if (isDocx) {
+        showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Extracting text from your Word .docx file…', false);
+        extractedFromFile = await extractTextFromDocxClientSide(attachedFile);
+      } else if (isPdf) {
         // Fast path: client-side PDF text extraction (zero OCR cost)
         showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Reading text from your PDF in the browser…', false);
         const pdfTextResult = await extractTextFromPdfClientSide(attachedFile, MAX_BLANK_PDF_PAGES);
@@ -4175,23 +4489,40 @@ async function runDraftRubric() {
       canonical_latex: canonicalLatexToSend,
       target_total_points: null,
     });
+    console.debug('Rubric payload:', parsed);
 
     liveState.rubric = normalizeRubricData(parsed);
     liveState.rubricFileName = 'rubric_draft.json';
     renderRubricEditor();
-    showStatusBanner(
-      els.rubricStatusBanner,
-      els.rubricStatusText,
-      `Drafted ${liveState.rubric.problems.length} problem${liveState.rubric.problems.length === 1 ? '' : 's'}.${sourceNote} Review points and expected answers before grading.`,
-      false,
-    );
-    tallySet('impressed', 'Rubric drafted! Double-check the expected answers.');
+    const count = liveState.rubric.problems.length;
+    const hasContent = liveState.rubric.problems.some((p) => p.prompt || p.expected_answer);
+    if (count > 0 && hasContent) {
+      showStatusBanner(
+        els.rubricStatusBanner,
+        els.rubricStatusText,
+        `Drafted ${count} problem${count === 1 ? '' : 's'}.${sourceNote} Review points and expected answers before grading.`,
+        false,
+      );
+      nextTallyState = 'happy';
+      nextTallyLine = 'Rubric drafted! Double-check the expected answers.';
+    } else {
+      showStatusBanner(
+        els.rubricStatusBanner,
+        els.rubricStatusText,
+        `Drafted rubric looks sparse (${count} problem${count === 1 ? '' : 's'}). Check Raw JSON or fill in fields below.`,
+        true,
+      );
+      nextTallyState = 'confused';
+      nextTallyLine = 'Rubric looks a bit sparse — peek at Raw JSON or edit the fields below.';
+    }
   } catch (err) {
     showInlineError(els.rubricError, formatApiError(err));
-    tallySet('oops', 'Couldn’t draft that rubric — see details below.');
+    nextTallyState = 'oops';
+    nextTallyLine = 'Couldn’t draft that rubric — see details below.';
   } finally {
     liveState.isDraftingRubric = false;
     updateLiveControls();
+    tallySet(nextTallyState, nextTallyLine);
   }
 }
 
@@ -4221,7 +4552,7 @@ async function runRegrade() {
       headers: buildApiHeaders(true),
       body: JSON.stringify({
         ocr_pages: liveState.ocrPages,
-        rubric: liveState.rubric,
+        rubric: buildApiRubricPayload(),
       }),
     });
     const bodyText = await resp.text();
@@ -4289,7 +4620,7 @@ async function runCluster() {
       headers: buildApiHeaders(true),
       body: JSON.stringify({
         ocr_pages: liveState.ocrPages,
-        rubric: liveState.rubric,
+        rubric: buildApiRubricPayload(),
       }),
     });
     const bodyText = await resp.text();
@@ -4375,6 +4706,10 @@ function bindEvents() {
   // Tab 1: Redact
   els.pdfInput.addEventListener('change', () => {
     handlePdfSelected(els.pdfInput.files?.[0] ?? null);
+  });
+  els.presanitizedPdfInput.addEventListener('change', () => {
+    handlePresanitizedPdfSelected(els.presanitizedPdfInput.files?.[0] ?? null);
+    els.presanitizedPdfInput.value = '';
   });
 
   els.pagesPerSubmission.addEventListener('change', () => {
