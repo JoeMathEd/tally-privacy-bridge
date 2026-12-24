@@ -1,0 +1,3016 @@
+// TALLY Privacy Bridge — zero-network, client-side redaction & feedback stamper.
+// Dependencies must live locally in ./lib/:
+//   - ./lib/pdf.min.mjs
+//   - ./lib/pdf.worker.min.mjs
+//   - ./lib/pdf-lib.min.js
+// No CDN fallback is used so student PDFs never trigger external network requests.
+
+const LOCAL_PDFJS_PATH = './lib/pdf.min.mjs';
+const LOCAL_PDFJS_WORKER_PATH = './lib/pdf.worker.min.mjs';
+const LOCAL_PDFLIB_PATH = './lib/pdf-lib.min.js';
+
+const CSV_HEADERS = [
+  'submission_id',
+  'page_id',
+  'original_page_number',
+  'chunk_index',
+  'page_offset',
+  'redacted_box_count',
+];
+
+const PREVIEW_MAX_WIDTH = 900;
+const MIN_BOX_FRACTION = 0.005;
+const MIN_RESIZE_FRACTION = 0.02;
+const EXPORT_DPI = 200;
+const EXPORT_JPEG_QUALITY = 0.92;
+const ASPECT_RATIO_WARN_THRESHOLD = 0.02;
+
+const state = {
+  activeTab: 'redact',
+  pdfjsLib: null,
+  pdfLib: null,
+  libsReady: false,
+
+  fileName: '',
+  fileStem: 'document',
+  pdfDoc: null,
+  numPages: 0,
+
+  pagesPerSubmission: 1,
+  idPrefix: 'SUB',
+
+  previewChunkIndex: 0, // 0-based
+  clonePage1Boxes: true,
+  nextBoxId: 1,
+  boxesByOffset: new Map(),
+  suppressedCloneIdsByOffset: new Map(),
+  selectedBox: null,
+
+  isProcessing: false,
+  lastPdfBlob: null,
+  lastCsvBlob: null,
+  lastPdfUrl: null,
+  lastCsvUrl: null,
+  lastPdfName: '',
+  lastCsvName: '',
+  pdfDownloaded: false,
+  csvDownloaded: false,
+  renderToken: 0,
+};
+
+const fbState = {
+  pdfBytes: null,
+  pdfDoc: null,
+  pdfFileName: '',
+  pdfFileStem: 'document',
+  numPages: 0,
+  pageSizesByNum: new Map(), // 1-based -> { width, height, rot, dispW, dispH }
+
+  lookupByPageId: new Map(), // page_id -> { submission_id, page_id, original_page_number, ... }
+  lookupFileName: '',
+
+  feedbackData: null,
+  feedbackFileName: '',
+  submissionsById: new Map(),
+
+  matchedPages: [], // Array<{ pageId, submissionId, originalPageNumber, pageData, submissionData, aspectRatioDiff }>
+  warnings: [],
+  totalAnnotationsToStamp: 0,
+  previewIndex: 0,
+  renderToken: 0,
+
+  showBadges: true,
+  showNotes: true,
+  showScore: true,
+  includePrompt: false,
+  isExporting: false,
+};
+
+const els = {
+  // Tabs & API Settings
+  apiSettingsToggle: document.getElementById('api-settings-toggle'),
+  apiSettingsBar: document.getElementById('api-settings-bar'),
+  apiBaseUrl: document.getElementById('api-base-url'),
+  apiAccessKey: document.getElementById('api-access-key'),
+  apiKeyClearBtn: document.getElementById('api-key-clear-btn'),
+  apiTestBtn: document.getElementById('api-test-btn'),
+  apiStatusPill: document.getElementById('api-status-pill'),
+
+  tabBtnRedact: document.getElementById('tab-btn-redact'),
+  tabBtnFeedback: document.getElementById('tab-btn-feedback'),
+  tabBtnReview: document.getElementById('tab-btn-review'),
+  panelRedact: document.getElementById('panel-redact'),
+  panelFeedback: document.getElementById('panel-feedback'),
+  panelReview: document.getElementById('panel-review'),
+
+  missingBanner: document.getElementById('missing-libs-banner'),
+  missingList: document.getElementById('missing-libs-list'),
+
+  // Tab 1: Redact
+  pdfInput: document.getElementById('pdf-input'),
+  fileName: document.getElementById('file-name'),
+  pdfSummary: document.getElementById('pdf-summary'),
+  pdfError: document.getElementById('pdf-error'),
+
+  pagesPerSubmission: document.getElementById('pages-per-submission'),
+  idPrefix: document.getElementById('id-prefix'),
+  badgePreview: document.getElementById('badge-preview'),
+  chunkWarning: document.getElementById('chunk-warning'),
+  chunkSummary: document.getElementById('chunk-summary'),
+
+  prevChunkBtn: document.getElementById('prev-chunk-btn'),
+  nextChunkBtn: document.getElementById('next-chunk-btn'),
+  chunkIndicator: document.getElementById('chunk-indicator'),
+  clonePage1Toggle: document.getElementById('clone-page1-toggle'),
+  clearAllBtn: document.getElementById('clear-all-btn'),
+  totalBoxesLabel: document.getElementById('total-boxes-label'),
+  previewEmpty: document.getElementById('preview-empty'),
+  previewGrid: document.getElementById('preview-grid'),
+
+  sanitizeBtn: document.getElementById('sanitize-btn'),
+  progressWrap: document.getElementById('progress-wrap'),
+  progressLabel: document.getElementById('progress-label'),
+  progressPercent: document.getElementById('progress-percent'),
+  progressBarTrack: document.getElementById('progress-bar-track'),
+  progressBarFill: document.getElementById('progress-bar-fill'),
+  doneBanner: document.getElementById('done-banner'),
+  doneSummary: document.getElementById('done-summary'),
+
+  stepPdfCard: document.getElementById('step-pdf-card'),
+  stepCsvCard: document.getElementById('step-csv-card'),
+  pdfStepBadge: document.getElementById('pdf-step-badge'),
+  csvStepBadge: document.getElementById('csv-step-badge'),
+  pdfOutName: document.getElementById('pdf-out-name'),
+  csvOutName: document.getElementById('csv-out-name'),
+  pdfStepStatus: document.getElementById('pdf-step-status'),
+  csvStepStatus: document.getElementById('csv-step-status'),
+  downloadPdfBtn: document.getElementById('download-pdf-btn'),
+  downloadCsvBtn: document.getElementById('download-csv-btn'),
+  bothDownloadedNote: document.getElementById('both-downloaded-note'),
+  sanitizeError: document.getElementById('sanitize-error'),
+
+  // Tab 2: Apply Feedback
+  fbPdfDrop: document.getElementById('fb-pdf-drop'),
+  fbCsvDrop: document.getElementById('fb-csv-drop'),
+  fbJsonDrop: document.getElementById('fb-json-drop'),
+  fbPdfInput: document.getElementById('fb-pdf-input'),
+  fbCsvInput: document.getElementById('fb-csv-input'),
+  fbJsonInput: document.getElementById('fb-json-input'),
+  fbPdfName: document.getElementById('fb-pdf-name'),
+  fbCsvName: document.getElementById('fb-csv-name'),
+  fbJsonName: document.getElementById('fb-json-name'),
+  fbError: document.getElementById('fb-error'),
+
+  fbStatPages: document.getElementById('fb-stat-pages'),
+  fbStatStudents: document.getElementById('fb-stat-students'),
+  fbStatAnnotations: document.getElementById('fb-stat-annotations'),
+  fbStatWarnings: document.getElementById('fb-stat-warnings'),
+  fbWarningsBox: document.getElementById('fb-warnings-box'),
+  fbWarningsList: document.getElementById('fb-warnings-list'),
+
+  fbOptBadges: document.getElementById('fb-opt-badges'),
+  fbOptNotes: document.getElementById('fb-opt-notes'),
+  fbOptScore: document.getElementById('fb-opt-score'),
+  fbOptPrompt: document.getElementById('fb-opt-prompt'),
+
+  fbPrevPageBtn: document.getElementById('fb-prev-page-btn'),
+  fbNextPageBtn: document.getElementById('fb-next-page-btn'),
+  fbPageIndicator: document.getElementById('fb-page-indicator'),
+  fbPreviewEmpty: document.getElementById('fb-preview-empty'),
+  fbPreviewWrap: document.getElementById('fb-preview-wrap'),
+  fbPreviewMeta: document.getElementById('fb-preview-meta'),
+  fbCanvasStage: document.getElementById('fb-canvas-stage'),
+
+  fbDownloadBtn: document.getElementById('fb-download-btn'),
+  fbOutNameHint: document.getElementById('fb-out-name-hint'),
+  fbProgressWrap: document.getElementById('fb-progress-wrap'),
+  fbProgressLabel: document.getElementById('fb-progress-label'),
+  fbProgressPercent: document.getElementById('fb-progress-percent'),
+  fbProgressTrack: document.getElementById('fb-progress-track'),
+  fbProgressFill: document.getElementById('fb-progress-fill'),
+  fbDoneBanner: document.getElementById('fb-done-banner'),
+  fbDoneText: document.getElementById('fb-done-text'),
+
+  // Tab 3: Review & Clusters
+  rcFbDrop: document.getElementById('rc-fb-drop'),
+  rcClustersDrop: document.getElementById('rc-clusters-drop'),
+  rcFbInput: document.getElementById('rc-fb-input'),
+  rcClustersInput: document.getElementById('rc-clusters-input'),
+  rcFbName: document.getElementById('rc-fb-name'),
+  rcClustersName: document.getElementById('rc-clusters-name'),
+  rcExportStateBtn: document.getElementById('rc-export-state-btn'),
+  rcImportStateInput: document.getElementById('rc-import-state-input'),
+  rcAutosaveStatus: document.getElementById('rc-autosave-status'),
+  rcError: document.getElementById('rc-error'),
+  rcProblemEmpty: document.getElementById('rc-problem-empty'),
+  rcProblemPills: document.getElementById('rc-problem-pills'),
+  rcClustersEmpty: document.getElementById('rc-clusters-empty'),
+  rcClustersContainer: document.getElementById('rc-clusters-container'),
+  rcDownloadFbBtn: document.getElementById('rc-download-fb-btn'),
+  rcSendToFbBtn: document.getElementById('rc-send-to-fb-btn'),
+  rcApplyStatus: document.getElementById('rc-apply-status'),
+  rcApplyStatusText: document.getElementById('rc-apply-status-text'),
+};
+
+function clamp01(value) {
+  return Math.max(0, Math.min(1, value));
+}
+
+function createBoxId() {
+  const id = `box_${state.nextBoxId}`;
+  state.nextBoxId += 1;
+  return id;
+}
+
+function getFileStem(filename) {
+  const withoutExt = filename.replace(/\.pdf$/i, '').trim();
+  const safe = withoutExt.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+  return safe || 'document';
+}
+
+function getNormalizedPrefix(raw) {
+  return raw.trim().replace(/[^a-zA-Z0-9_-]+/g, '');
+}
+
+function getChunkCount() {
+  if (!state.numPages) return 0;
+  return Math.ceil(state.numPages / state.pagesPerSubmission);
+}
+
+function getBoxesForOffset(offset) {
+  if (!state.boxesByOffset.has(offset)) {
+    state.boxesByOffset.set(offset, []);
+  }
+  return state.boxesByOffset.get(offset);
+}
+
+function getSuppressedCloneIds(offset) {
+  if (!state.suppressedCloneIdsByOffset.has(offset)) {
+    state.suppressedCloneIdsByOffset.set(offset, new Set());
+  }
+  return state.suppressedCloneIdsByOffset.get(offset);
+}
+
+function getTotalBoxCount() {
+  let total = 0;
+  for (let offset = 0; offset < state.pagesPerSubmission; offset += 1) {
+    total += getBoxesForOffset(offset).length;
+  }
+  return total;
+}
+
+function formatBoxCoords(box) {
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  return `${pct(box.x)},${pct(box.y)} ${pct(box.w)}×${pct(box.h)}`;
+}
+
+// --- Tab Switching ---
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  const isRedact = tab === 'redact';
+  const isFeedback = tab === 'feedback';
+  const isReview = tab === 'review';
+
+  els.tabBtnRedact.classList.toggle('is-active', isRedact);
+  els.tabBtnRedact.setAttribute('aria-selected', String(isRedact));
+  els.panelRedact.classList.toggle('hidden', !isRedact);
+
+  els.tabBtnFeedback.classList.toggle('is-active', isFeedback);
+  els.tabBtnFeedback.setAttribute('aria-selected', String(isFeedback));
+  els.panelFeedback.classList.toggle('hidden', !isFeedback);
+
+  els.tabBtnReview.classList.toggle('is-active', isReview);
+  els.tabBtnReview.setAttribute('aria-selected', String(isReview));
+  els.panelReview.classList.toggle('hidden', !isReview);
+}
+
+// --- Page 1 auto-cloning helpers ---
+
+function syncClonesFromPage1() {
+  if (!state.clonePage1Boxes) return;
+  const page1Boxes = getBoxesForOffset(0);
+  const pps = state.pagesPerSubmission;
+
+  for (let offset = 1; offset < pps; offset += 1) {
+    const targetBoxes = getBoxesForOffset(offset);
+    const suppressed = getSuppressedCloneIds(offset);
+
+    for (const srcBox of page1Boxes) {
+      if (suppressed.has(srcBox.id)) continue;
+      const existing = targetBoxes.find((b) => b.clonedFromId === srcBox.id);
+      if (existing) {
+        existing.x = srcBox.x;
+        existing.y = srcBox.y;
+        existing.w = srcBox.w;
+        existing.h = srcBox.h;
+      } else {
+        targetBoxes.push({
+          id: createBoxId(),
+          x: srcBox.x,
+          y: srcBox.y,
+          w: srcBox.w,
+          h: srcBox.h,
+          clonedFromId: srcBox.id,
+        });
+      }
+    }
+  }
+}
+
+function addBoxToOffset(offset, rect) {
+  const newBox = {
+    id: createBoxId(),
+    x: rect.x,
+    y: rect.y,
+    w: rect.w,
+    h: rect.h,
+    clonedFromId: null,
+  };
+  getBoxesForOffset(offset).push(newBox);
+  state.selectedBox = { offset, boxId: newBox.id };
+
+  if (offset === 0 && state.clonePage1Boxes) {
+    syncClonesFromPage1();
+  }
+  return newBox;
+}
+
+function detachCloneIfNeeded(offset, box) {
+  if (offset >= 1 && box.clonedFromId) {
+    getSuppressedCloneIds(offset).add(box.clonedFromId);
+    box.clonedFromId = null;
+  }
+}
+
+function syncUpdatedPage1Box(page1Box) {
+  if (!state.clonePage1Boxes) return;
+  for (let offset = 1; offset < state.pagesPerSubmission; offset += 1) {
+    if (getSuppressedCloneIds(offset).has(page1Box.id)) continue;
+    const clone = getBoxesForOffset(offset).find((b) => b.clonedFromId === page1Box.id);
+    if (clone) {
+      clone.x = page1Box.x;
+      clone.y = page1Box.y;
+      clone.w = page1Box.w;
+      clone.h = page1Box.h;
+    }
+  }
+}
+
+function removeLinkedClonesForPage1Box(page1BoxId) {
+  for (const [offset, boxes] of state.boxesByOffset.entries()) {
+    if (offset === 0) continue;
+    const filtered = boxes.filter((b) => b.clonedFromId !== page1BoxId);
+    if (filtered.length !== boxes.length) {
+      state.boxesByOffset.set(offset, filtered);
+      if (state.selectedBox && state.selectedBox.offset === offset) {
+        const stillExists = filtered.some((b) => b.id === state.selectedBox.boxId);
+        if (!stillExists) state.selectedBox = null;
+      }
+    }
+    const suppressed = state.suppressedCloneIdsByOffset.get(offset);
+    if (suppressed) {
+      suppressed.delete(page1BoxId);
+    }
+  }
+}
+
+function deleteBoxById(offset, boxId) {
+  const boxes = getBoxesForOffset(offset);
+  const idx = boxes.findIndex((b) => b.id === boxId);
+  if (idx === -1) return false;
+
+  const [removed] = boxes.splice(idx, 1);
+
+  if (state.selectedBox && state.selectedBox.offset === offset && state.selectedBox.boxId === boxId) {
+    state.selectedBox = null;
+  }
+
+  if (offset === 0) {
+    if (state.clonePage1Boxes) {
+      removeLinkedClonesForPage1Box(removed.id);
+    }
+  } else if (removed.clonedFromId) {
+    getSuppressedCloneIds(offset).add(removed.clonedFromId);
+  }
+  return true;
+}
+
+function clearOffsetBoxes(offset) {
+  const boxes = getBoxesForOffset(offset);
+  if (boxes.length === 0) return;
+
+  if (offset === 0 && state.clonePage1Boxes) {
+    for (const box of boxes) {
+      removeLinkedClonesForPage1Box(box.id);
+    }
+  } else if (offset >= 1) {
+    const suppressed = getSuppressedCloneIds(offset);
+    for (const box of boxes) {
+      if (box.clonedFromId) {
+        suppressed.add(box.clonedFromId);
+      }
+    }
+  }
+
+  state.boxesByOffset.set(offset, []);
+  if (state.selectedBox && state.selectedBox.offset === offset) {
+    state.selectedBox = null;
+  }
+}
+
+function clearAllBoxes() {
+  state.boxesByOffset.clear();
+  state.suppressedCloneIdsByOffset.clear();
+  state.selectedBox = null;
+}
+
+function csvEscape(value) {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function buildCsv(rows) {
+  const lines = [CSV_HEADERS.map(csvEscape).join(',')];
+  for (const row of rows) {
+    lines.push(CSV_HEADERS.map((key) => csvEscape(row[key])).join(','));
+  }
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+function cryptoRandomInt(maxExclusive) {
+  if (maxExclusive <= 1) return 0;
+  const array = new Uint32Array(1);
+  const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;
+  let value;
+  do {
+    crypto.getRandomValues(array);
+    value = array[0];
+  } while (value >= limit);
+  return value % maxExclusive;
+}
+
+function generateSubmissionIds(chunkCount, prefix) {
+  const cleanPrefix = getNormalizedPrefix(prefix);
+  const formatId = (num, width) => {
+    const padded = String(num).padStart(width, '0');
+    return cleanPrefix ? `${cleanPrefix}-${padded}` : padded;
+  };
+
+  const digits = Math.max(4, String(chunkCount * 10).length);
+  const maxNum = Math.pow(10, digits) - 1;
+  const used = new Set();
+  const ids = [];
+
+  while (ids.length < chunkCount) {
+    const candidate = 1 + cryptoRandomInt(maxNum);
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      ids.push(formatId(candidate, digits));
+    }
+  }
+  return ids;
+}
+
+function updateBadgePreview() {
+  const prefix = getNormalizedPrefix(state.idPrefix);
+  els.badgePreview.textContent = prefix ? `${prefix}-0482-P1` : '0482-P1';
+}
+
+function showInlineError(el, message) {
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function setProgress(current, total, label) {
+  const pct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+  els.progressLabel.textContent = label;
+  els.progressPercent.textContent = `${pct}%`;
+  els.progressBarTrack.setAttribute('aria-valuenow', String(pct));
+  els.progressBarFill.style.width = `${pct}%`;
+}
+
+function setFbProgress(current, total, label) {
+  const pct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+  els.fbProgressLabel.textContent = label;
+  els.fbProgressPercent.textContent = `${pct}%`;
+  els.fbProgressTrack.setAttribute('aria-valuenow', String(pct));
+  els.fbProgressFill.style.width = `${pct}%`;
+}
+
+function clearPreparedOutputs() {
+  if (state.lastPdfUrl) {
+    URL.revokeObjectURL(state.lastPdfUrl);
+    state.lastPdfUrl = null;
+  }
+  if (state.lastCsvUrl) {
+    URL.revokeObjectURL(state.lastCsvUrl);
+    state.lastCsvUrl = null;
+  }
+  state.lastPdfBlob = null;
+  state.lastCsvBlob = null;
+  state.lastPdfName = '';
+  state.lastCsvName = '';
+  state.pdfDownloaded = false;
+  state.csvDownloaded = false;
+}
+
+function triggerDownload(url, filename) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function updateDownloadStepUI() {
+  const pdfDone = state.pdfDownloaded;
+  const csvDone = state.csvDownloaded;
+  const pdfActive = !pdfDone;
+  const csvActive = pdfDone && !csvDone;
+
+  els.stepPdfCard.classList.toggle('is-done', pdfDone);
+  els.stepPdfCard.classList.toggle('is-active', pdfActive);
+  els.pdfStepBadge.textContent = pdfDone ? '✓' : '1';
+  els.pdfStepStatus.textContent = pdfDone ? 'Downloaded' : 'Next';
+  els.downloadPdfBtn.classList.toggle('btn-primary', pdfActive);
+  els.downloadPdfBtn.classList.toggle('btn-secondary', !pdfActive);
+
+  els.stepCsvCard.classList.toggle('is-done', csvDone);
+  els.stepCsvCard.classList.toggle('is-active', csvActive);
+  els.csvStepBadge.textContent = csvDone ? '✓' : '2';
+  els.csvStepStatus.textContent = csvDone ? 'Downloaded' : csvActive ? 'Next' : 'Ready';
+  els.downloadCsvBtn.classList.toggle('btn-primary', csvActive);
+  els.downloadCsvBtn.classList.toggle('btn-secondary', !csvActive);
+
+  els.bothDownloadedNote.classList.toggle('hidden', !(pdfDone && csvDone));
+}
+
+function handleDownloadPdf() {
+  if (!state.lastPdfUrl || !state.lastPdfName) return;
+  triggerDownload(state.lastPdfUrl, state.lastPdfName);
+  state.pdfDownloaded = true;
+  updateDownloadStepUI();
+  if (!state.csvDownloaded) {
+    els.downloadCsvBtn.focus();
+  }
+}
+
+function handleDownloadCsv() {
+  if (!state.lastCsvUrl || !state.lastCsvName) return;
+  triggerDownload(state.lastCsvUrl, state.lastCsvName);
+  state.csvDownloaded = true;
+  updateDownloadStepUI();
+}
+
+function configurePdfWorker(pdfjsLib) {
+  if (!pdfjsLib?.GlobalWorkerOptions) return;
+
+  if (typeof window.__PDF_WORKER_SOURCE__ === 'string' && window.__PDF_WORKER_SOURCE__.length > 0) {
+    const workerBlob = new Blob([window.__PDF_WORKER_SOURCE__], { type: 'text/javascript' });
+    pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(workerBlob);
+    return;
+  }
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(LOCAL_PDFJS_WORKER_PATH, window.location.href).href;
+}
+
+async function checkLocalFileExists(url) {
+  try {
+    const resp = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function initLibraries() {
+  const missing = [];
+
+  if (!window.PDFLib) {
+    missing.push(`${LOCAL_PDFLIB_PATH} (pdf-lib global bundle)`);
+  } else {
+    state.pdfLib = window.PDFLib;
+  }
+
+  let pdfjsLib = null;
+  try {
+    pdfjsLib = await import(LOCAL_PDFJS_PATH);
+  } catch {
+    missing.push(`${LOCAL_PDFJS_PATH} (PDF.js ES module)`);
+  }
+
+  const workerOk =
+    (typeof window.__PDF_WORKER_SOURCE__ === 'string' && window.__PDF_WORKER_SOURCE__.length > 0) ||
+    (await checkLocalFileExists(LOCAL_PDFJS_WORKER_PATH));
+  if (!workerOk) {
+    missing.push(`${LOCAL_PDFJS_WORKER_PATH} (PDF.js worker module)`);
+  }
+
+  if (missing.length > 0) {
+    els.missingList.innerHTML = '';
+    for (const item of missing) {
+      const li = document.createElement('li');
+      li.textContent = item;
+      els.missingList.appendChild(li);
+    }
+    els.missingBanner.classList.remove('hidden');
+    state.libsReady = false;
+    updateControls();
+    updateFbControls();
+    return;
+  }
+
+  configurePdfWorker(pdfjsLib);
+  state.pdfjsLib = pdfjsLib;
+  state.libsReady = true;
+  els.missingBanner.classList.add('hidden');
+  updateControls();
+  updateFbControls();
+}
+
+function updateChunkInfo() {
+  const totalPages = state.numPages;
+  const pps = state.pagesPerSubmission;
+  const chunks = getChunkCount();
+
+  if (!totalPages) {
+    els.chunkWarning.classList.add('hidden');
+    els.chunkSummary.textContent = '';
+    els.chunkIndicator.textContent = 'Chunk —';
+    return;
+  }
+
+  const remainder = totalPages % pps;
+  if (remainder !== 0) {
+    els.chunkWarning.textContent =
+      `Warning: ${totalPages} page${totalPages === 1 ? '' : 's'} is not evenly divisible by ${pps} ` +
+      `(${remainder} leftover page${remainder === 1 ? '' : 's'} in the final chunk). ` +
+      `Double-check "Pages per submission" before exporting.`;
+    els.chunkWarning.classList.remove('hidden');
+  } else {
+    els.chunkWarning.classList.add('hidden');
+  }
+
+  els.chunkSummary.textContent =
+    `${chunks} submission chunk${chunks === 1 ? '' : 's'} · ${pps} page${pps === 1 ? '' : 's'} per submission`;
+  els.chunkIndicator.textContent = `Chunk ${state.previewChunkIndex + 1} of ${chunks}`;
+}
+
+function updateTotalBoxesLabel() {
+  const total = getTotalBoxCount();
+  els.totalBoxesLabel.textContent = `${total} redaction box${total === 1 ? '' : 'es'} across all page offsets`;
+  els.clearAllBtn.disabled = total === 0 || state.isProcessing;
+}
+
+function updateControls() {
+  const hasDoc = Boolean(state.pdfDoc);
+  const chunks = getChunkCount();
+
+  els.pdfInput.disabled = state.isProcessing || !state.libsReady;
+  els.pagesPerSubmission.disabled = state.isProcessing;
+  els.idPrefix.disabled = state.isProcessing;
+  els.clonePage1Toggle.disabled = state.isProcessing;
+
+  els.prevChunkBtn.disabled = !hasDoc || state.isProcessing || state.previewChunkIndex <= 0;
+  els.nextChunkBtn.disabled = !hasDoc || state.isProcessing || state.previewChunkIndex >= chunks - 1;
+
+  els.sanitizeBtn.disabled = !state.libsReady || !hasDoc || state.isProcessing;
+
+  updateChunkInfo();
+  updateTotalBoxesLabel();
+}
+
+// --- Tab 1 Interactive DOM overlay rendering ---
+
+function applyBoxGeometry(el, box) {
+  el.style.left = `${box.x * 100}%`;
+  el.style.top = `${box.y * 100}%`;
+  el.style.width = `${box.w * 100}%`;
+  el.style.height = `${box.h * 100}%`;
+}
+
+function renderOverlayBoxes(overlayLayer, offset, draftBox = null) {
+  overlayLayer.innerHTML = '';
+  const boxes = getBoxesForOffset(offset);
+
+  boxes.forEach((box, idx) => {
+    const isClone = offset >= 1 && Boolean(box.clonedFromId);
+    const isSelected =
+      state.selectedBox &&
+      state.selectedBox.offset === offset &&
+      state.selectedBox.boxId === box.id;
+
+    const boxEl = document.createElement('div');
+    boxEl.className = 'redaction-box';
+    if (isClone) boxEl.classList.add('is-clone');
+    if (isSelected) boxEl.classList.add('is-selected');
+    boxEl.dataset.boxId = box.id;
+    applyBoxGeometry(boxEl, box);
+
+    const tag = document.createElement('span');
+    tag.className = 'box-tag';
+    tag.textContent = isClone ? `#${idx + 1} · from p.1` : `#${idx + 1}`;
+    boxEl.appendChild(tag);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'box-delete-btn';
+    delBtn.dataset.action = 'delete';
+    delBtn.textContent = '×';
+    delBtn.title = 'Delete this redaction box';
+    delBtn.setAttribute('aria-label', `Delete redaction box ${idx + 1} on page ${offset + 1}`);
+    delBtn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+    });
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state.isProcessing) return;
+      deleteBoxById(offset, box.id);
+      refreshAllVisibleOffsets();
+    });
+    boxEl.appendChild(delBtn);
+
+    const handle = document.createElement('div');
+    handle.className = 'box-resize-handle';
+    handle.dataset.action = 'resize';
+    handle.title = 'Drag to resize';
+    boxEl.appendChild(handle);
+
+    overlayLayer.appendChild(boxEl);
+  });
+
+  if (draftBox) {
+    const draftEl = document.createElement('div');
+    draftEl.className = 'redaction-box is-draft';
+    applyBoxGeometry(draftEl, draftBox);
+    overlayLayer.appendChild(draftEl);
+  }
+}
+
+function updateOffsetCardMeta(offset, cardEl) {
+  const boxes = getBoxesForOffset(offset);
+  const countEl = cardEl.querySelector('.box-count');
+  const undoBtn = cardEl.querySelector('.btn-undo');
+  const clearBtn = cardEl.querySelector('.btn-clear-page');
+  const listEl = cardEl.querySelector('.box-list');
+
+  countEl.textContent = `${boxes.length} box${boxes.length === 1 ? '' : 'es'}`;
+  undoBtn.disabled = boxes.length === 0 || state.isProcessing;
+  clearBtn.disabled = boxes.length === 0 || state.isProcessing;
+
+  listEl.innerHTML = '';
+  boxes.forEach((box, idx) => {
+    const isClone = offset >= 1 && Boolean(box.clonedFromId);
+    const isSelected =
+      state.selectedBox &&
+      state.selectedBox.offset === offset &&
+      state.selectedBox.boxId === box.id;
+
+    const li = document.createElement('li');
+    li.className = 'box-chip';
+    if (isClone) li.classList.add('is-clone');
+    if (isSelected) li.classList.add('is-selected');
+    li.title = 'Click to select box';
+
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = `#${idx + 1} (${formatBoxCoords(box)})`;
+    li.appendChild(labelSpan);
+
+    if (isClone) {
+      const origin = document.createElement('span');
+      origin.className = 'chip-origin';
+      origin.textContent = 'from p.1';
+      li.appendChild(origin);
+    }
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'chip-delete-btn';
+    delBtn.textContent = '×';
+    delBtn.setAttribute('aria-label', `Remove box ${idx + 1} on page ${offset + 1}`);
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (state.isProcessing) return;
+      deleteBoxById(offset, box.id);
+      refreshAllVisibleOffsets();
+    });
+    li.appendChild(delBtn);
+
+    li.addEventListener('click', () => {
+      state.selectedBox = { offset, boxId: box.id };
+      refreshAllVisibleOffsets();
+    });
+
+    listEl.appendChild(li);
+  });
+
+  updateTotalBoxesLabel();
+}
+
+function refreshAllVisibleOffsets() {
+  const cards = els.previewGrid.querySelectorAll('.page-card');
+  cards.forEach((card) => {
+    const offset = Number(card.dataset.offset);
+    const overlayLayer = card.querySelector('.overlay-layer');
+    if (overlayLayer) {
+      renderOverlayBoxes(overlayLayer, offset);
+    }
+    updateOffsetCardMeta(offset, card);
+  });
+}
+
+function attachOverlayInteractions(overlayLayer, offset) {
+  let interaction = null;
+
+  const getNormalizedPoint = (event) => {
+    const rect = overlayLayer.getBoundingClientRect();
+    return {
+      x: clamp01((event.clientX - rect.left) / rect.width),
+      y: clamp01((event.clientY - rect.top) / rect.height),
+    };
+  };
+
+  overlayLayer.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || state.isProcessing) return;
+    if (event.target.closest('[data-action="delete"]')) return;
+
+    event.preventDefault();
+    const pt = getNormalizedPoint(event);
+
+    const resizeHandle = event.target.closest('[data-action="resize"]');
+    const boxEl = event.target.closest('.redaction-box');
+
+    if (resizeHandle && boxEl) {
+      const boxId = boxEl.dataset.boxId;
+      const box = getBoxesForOffset(offset).find((b) => b.id === boxId);
+      if (!box) return;
+      detachCloneIfNeeded(offset, box);
+      state.selectedBox = { offset, boxId };
+      interaction = {
+        mode: 'resize',
+        box,
+        boxId,
+        startX: pt.x,
+        startY: pt.y,
+        origX: box.x,
+        origY: box.y,
+        origW: box.w,
+        origH: box.h,
+      };
+      overlayLayer.setPointerCapture(event.pointerId);
+      refreshAllVisibleOffsets();
+      return;
+    }
+
+    if (boxEl) {
+      const boxId = boxEl.dataset.boxId;
+      const box = getBoxesForOffset(offset).find((b) => b.id === boxId);
+      if (!box) return;
+      detachCloneIfNeeded(offset, box);
+      state.selectedBox = { offset, boxId };
+      interaction = {
+        mode: 'move',
+        box,
+        boxId,
+        startX: pt.x,
+        startY: pt.y,
+        origX: box.x,
+        origY: box.y,
+        origW: box.w,
+        origH: box.h,
+      };
+      overlayLayer.setPointerCapture(event.pointerId);
+      refreshAllVisibleOffsets();
+      return;
+    }
+
+    state.selectedBox = null;
+    interaction = {
+      mode: 'draw',
+      startX: pt.x,
+      startY: pt.y,
+      draft: { x: pt.x, y: pt.y, w: 0, h: 0 },
+    };
+    overlayLayer.setPointerCapture(event.pointerId);
+    refreshAllVisibleOffsets();
+  });
+
+  overlayLayer.addEventListener('pointermove', (event) => {
+    if (!interaction) return;
+    const pt = getNormalizedPoint(event);
+
+    if (interaction.mode === 'draw') {
+      interaction.draft = {
+        x: Math.min(interaction.startX, pt.x),
+        y: Math.min(interaction.startY, pt.y),
+        w: Math.abs(pt.x - interaction.startX),
+        h: Math.abs(pt.y - interaction.startY),
+      };
+      renderOverlayBoxes(overlayLayer, offset, interaction.draft);
+      return;
+    }
+
+    if (interaction.mode === 'move') {
+      const dx = pt.x - interaction.startX;
+      const dy = pt.y - interaction.startY;
+      interaction.box.x = Math.max(0, Math.min(1 - interaction.origW, interaction.origX + dx));
+      interaction.box.y = Math.max(0, Math.min(1 - interaction.origH, interaction.origY + dy));
+      if (offset === 0) {
+        syncUpdatedPage1Box(interaction.box);
+      }
+      refreshAllVisibleOffsets();
+      return;
+    }
+
+    if (interaction.mode === 'resize') {
+      const dx = pt.x - interaction.startX;
+      const dy = pt.y - interaction.startY;
+      const maxW = 1 - interaction.origX;
+      const maxH = 1 - interaction.origY;
+      interaction.box.w = Math.max(MIN_RESIZE_FRACTION, Math.min(maxW, interaction.origW + dx));
+      interaction.box.h = Math.max(MIN_RESIZE_FRACTION, Math.min(maxH, interaction.origH + dy));
+      if (offset === 0) {
+        syncUpdatedPage1Box(interaction.box);
+      }
+      refreshAllVisibleOffsets();
+    }
+  });
+
+  const finishInteraction = (event) => {
+    if (!interaction) return;
+    const finished = interaction;
+    interaction = null;
+    try {
+      overlayLayer.releasePointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture already ended
+    }
+
+    if (finished.mode === 'draw' && finished.draft) {
+      if (finished.draft.w >= MIN_BOX_FRACTION && finished.draft.h >= MIN_BOX_FRACTION) {
+        addBoxToOffset(offset, finished.draft);
+      }
+    }
+    refreshAllVisibleOffsets();
+  };
+
+  overlayLayer.addEventListener('pointerup', finishInteraction);
+  overlayLayer.addEventListener('pointercancel', (event) => {
+    if (!interaction) return;
+    interaction = null;
+    try {
+      overlayLayer.releasePointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture already ended
+    }
+    refreshAllVisibleOffsets();
+  });
+}
+
+async function renderPreviewChunk() {
+  const token = ++state.renderToken;
+  els.previewGrid.innerHTML = '';
+
+  if (!state.pdfDoc) {
+    els.previewEmpty.classList.remove('hidden');
+    return;
+  }
+  els.previewEmpty.classList.add('hidden');
+
+  const pps = state.pagesPerSubmission;
+  const chunkStartPage = state.previewChunkIndex * pps + 1;
+
+  for (let offset = 0; offset < pps; offset += 1) {
+    const pageNumber = chunkStartPage + offset;
+    const card = document.createElement('article');
+    card.className = 'page-card';
+    card.dataset.offset = String(offset);
+
+    const header = document.createElement('div');
+    header.className = 'page-card-header';
+
+    const titleWrap = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'page-card-title';
+    title.textContent = `Page ${offset + 1} of ${pps}`;
+    const sub = document.createElement('div');
+    sub.className = 'page-card-sub';
+    sub.textContent = pageNumber <= state.numPages ? `PDF page ${pageNumber}` : 'No page in this chunk';
+    titleWrap.append(title, sub);
+
+    const countEl = document.createElement('span');
+    countEl.className = 'box-count muted';
+    header.append(titleWrap, countEl);
+    card.appendChild(header);
+
+    const stage = document.createElement('div');
+    stage.className = 'canvas-stage';
+    card.appendChild(stage);
+
+    const footer = document.createElement('div');
+    footer.className = 'page-card-footer';
+
+    const actions = document.createElement('div');
+    actions.className = 'page-card-actions';
+
+    const btnGroup = document.createElement('div');
+    btnGroup.className = 'btn-group';
+
+    const undoBtn = document.createElement('button');
+    undoBtn.type = 'button';
+    undoBtn.className = 'btn btn-ghost btn-sm btn-undo';
+    undoBtn.textContent = 'Undo Last';
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'btn btn-ghost btn-sm btn-clear-page';
+    clearBtn.textContent = 'Clear Page';
+
+    btnGroup.append(undoBtn, clearBtn);
+    actions.append(btnGroup);
+
+    const listEl = document.createElement('ul');
+    listEl.className = 'box-list';
+
+    footer.append(actions, listEl);
+    card.appendChild(footer);
+    els.previewGrid.appendChild(card);
+
+    undoBtn.addEventListener('click', () => {
+      const boxes = getBoxesForOffset(offset);
+      if (boxes.length > 0) {
+        const last = boxes[boxes.length - 1];
+        deleteBoxById(offset, last.id);
+        refreshAllVisibleOffsets();
+      }
+    });
+
+    clearBtn.addEventListener('click', () => {
+      clearOffsetBoxes(offset);
+      refreshAllVisibleOffsets();
+    });
+
+    updateOffsetCardMeta(offset, card);
+
+    if (pageNumber > state.numPages) {
+      stage.classList.add('missing-page');
+      stage.textContent = 'This chunk is short. Redaction boxes drawn on earlier chunks for this page offset still apply to full chunks.';
+      continue;
+    }
+
+    try {
+      const page = await state.pdfDoc.getPage(pageNumber);
+      if (token !== state.renderToken) return;
+
+      const baseViewport = page.getViewport({ scale: 1 });
+      const scale = Math.min(2, PREVIEW_MAX_WIDTH / baseViewport.width);
+      const viewport = page.getViewport({ scale });
+
+      const previewCanvas = document.createElement('canvas');
+      previewCanvas.className = 'preview-canvas';
+      previewCanvas.width = Math.round(viewport.width);
+      previewCanvas.height = Math.round(viewport.height);
+
+      const previewCtx = previewCanvas.getContext('2d');
+      await page.render({ canvasContext: previewCtx, viewport }).promise;
+      if (token !== state.renderToken) return;
+
+      const overlayLayer = document.createElement('div');
+      overlayLayer.className = 'overlay-layer';
+      overlayLayer.setAttribute('aria-label', `Draw or edit redaction boxes on page ${offset + 1} of ${pps}`);
+
+      stage.append(previewCanvas, overlayLayer);
+      renderOverlayBoxes(overlayLayer, offset);
+      attachOverlayInteractions(overlayLayer, offset);
+    } catch (err) {
+      if (token !== state.renderToken) return;
+      stage.classList.add('missing-page');
+      stage.textContent = `Could not render PDF page ${pageNumber}: ${err.message}`;
+    }
+  }
+}
+
+function stampIdBadge(ctx, canvasWidth, canvasHeight, pageId) {
+  const fontSize = Math.max(18, Math.round(canvasWidth * 0.018));
+  const padX = Math.round(fontSize * 0.65);
+  const padY = Math.round(fontSize * 0.35);
+  const margin = Math.max(16, Math.round(canvasWidth * 0.015));
+
+  ctx.save();
+  ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+  const textWidth = ctx.measureText(pageId).width;
+
+  const pillW = Math.ceil(textWidth + padX * 2);
+  const pillH = Math.ceil(fontSize + padY * 2);
+  const x = Math.max(margin, canvasWidth - pillW - margin);
+  const y = margin;
+  const radius = Math.min(8, Math.round(pillH * 0.25));
+
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#111827';
+  ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.08));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + pillW - radius, y);
+  ctx.quadraticCurveTo(x + pillW, y, x + pillW, y + radius);
+  ctx.lineTo(x + pillW, y + pillH - radius);
+  ctx.quadraticCurveTo(x + pillW, y + pillH, x + pillW - radius, y + pillH);
+  ctx.lineTo(x + radius, y + pillH);
+  ctx.quadraticCurveTo(x, y + pillH, x, y + pillH - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#111827';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(pageId, x + padX, y + pillH / 2 + 1);
+  ctx.restore();
+}
+
+function canvasToJpegBytes(canvas, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          reject(new Error('Failed to encode canvas to JPEG.'));
+          return;
+        }
+        blob.arrayBuffer().then((buf) => resolve(new Uint8Array(buf)), reject);
+      },
+      'image/jpeg',
+      quality
+    );
+  });
+}
+
+async function handlePdfSelected(file) {
+  showInlineError(els.pdfError, '');
+  showInlineError(els.sanitizeError, '');
+  els.doneBanner.classList.add('hidden');
+  clearPreparedOutputs();
+
+  if (!file) {
+    state.pdfDoc = null;
+    state.numPages = 0;
+    state.fileName = '';
+    els.fileName.textContent = 'No file selected';
+    els.pdfSummary.classList.add('hidden');
+    updateControls();
+    await renderPreviewChunk();
+    return;
+  }
+
+  if (!state.libsReady) {
+    showInlineError(els.pdfError, 'Place the local libraries in privacy-bridge/lib/ before loading a PDF.');
+    return;
+  }
+
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const loadingTask = state.pdfjsLib.getDocument({ data: bytes });
+    const pdfDoc = await loadingTask.promise;
+
+    state.pdfDoc = pdfDoc;
+    state.numPages = pdfDoc.numPages;
+    state.fileName = file.name;
+    state.fileStem = getFileStem(file.name);
+    state.previewChunkIndex = 0;
+    state.selectedBox = null;
+
+    els.fileName.textContent = file.name;
+    els.pdfSummary.textContent = `${state.numPages} page${state.numPages === 1 ? '' : 's'} loaded`;
+    els.pdfSummary.classList.remove('hidden');
+
+    updateControls();
+    await renderPreviewChunk();
+  } catch (err) {
+    state.pdfDoc = null;
+    state.numPages = 0;
+    els.pdfSummary.classList.add('hidden');
+    showInlineError(els.pdfError, `Could not open PDF: ${err.message}`);
+    updateControls();
+    await renderPreviewChunk();
+  }
+}
+
+async function runSanitization() {
+  if (!state.libsReady || !state.pdfDoc || state.isProcessing) return;
+
+  state.isProcessing = true;
+  showInlineError(els.sanitizeError, '');
+  els.doneBanner.classList.add('hidden');
+  els.progressWrap.classList.remove('hidden');
+  clearPreparedOutputs();
+  updateControls();
+
+  try {
+    const { PDFDocument } = state.pdfLib;
+    const outPdf = await PDFDocument.create();
+
+    outPdf.setTitle('');
+    outPdf.setAuthor('');
+    outPdf.setSubject('');
+    outPdf.setCreator('');
+    outPdf.setProducer('');
+    outPdf.setKeywords([]);
+
+    const pps = state.pagesPerSubmission;
+    const totalPages = state.numPages;
+    const chunkCount = getChunkCount();
+    const submissionIds = generateSubmissionIds(chunkCount, state.idPrefix);
+    const scale = EXPORT_DPI / 72;
+
+    const csvRows = [];
+    const offscreen = document.createElement('canvas');
+    const offCtx = offscreen.getContext('2d', { alpha: false });
+
+    for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
+      const chunkIndex = Math.floor((pageNumber - 1) / pps);
+      const pageOffset = (pageNumber - 1) % pps;
+      const submissionId = submissionIds[chunkIndex];
+      const pageId = `${submissionId}-P${pageOffset + 1}`;
+      const boxes = getBoxesForOffset(pageOffset);
+
+      setProgress(pageNumber - 1, totalPages, `Processing page ${pageNumber} of ${totalPages} (${pageId})…`);
+
+      const page = await state.pdfDoc.getPage(pageNumber);
+      const viewport = page.getViewport({ scale });
+      const widthPt = viewport.width / scale;
+      const heightPt = viewport.height / scale;
+
+      offscreen.width = Math.max(1, Math.round(viewport.width));
+      offscreen.height = Math.max(1, Math.round(viewport.height));
+
+      offCtx.fillStyle = '#ffffff';
+      offCtx.fillRect(0, 0, offscreen.width, offscreen.height);
+
+      await page.render({ canvasContext: offCtx, viewport }).promise;
+
+      offCtx.fillStyle = '#000000';
+      for (const box of boxes) {
+        const x = Math.floor(box.x * offscreen.width);
+        const y = Math.floor(box.y * offscreen.height);
+        const w = Math.ceil(box.w * offscreen.width);
+        const h = Math.ceil(box.h * offscreen.height);
+        offCtx.fillRect(x, y, w, h);
+      }
+
+      stampIdBadge(offCtx, offscreen.width, offscreen.height, pageId);
+
+      const jpegBytes = await canvasToJpegBytes(offscreen, EXPORT_JPEG_QUALITY);
+      const embeddedJpeg = await outPdf.embedJpg(jpegBytes);
+
+      const outPage = outPdf.addPage([widthPt, heightPt]);
+      outPage.drawImage(embeddedJpeg, {
+        x: 0,
+        y: 0,
+        width: widthPt,
+        height: heightPt,
+      });
+
+      csvRows.push({
+        submission_id: submissionId,
+        page_id: pageId,
+        original_page_number: pageNumber,
+        chunk_index: chunkIndex + 1,
+        page_offset: pageOffset + 1,
+        redacted_box_count: boxes.length,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    setProgress(totalPages, totalPages, 'Finalizing files in memory…');
+
+    const pdfBytes = await outPdf.save({ updateFieldAppearances: false });
+    state.lastPdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
+    state.lastCsvBlob = new Blob([buildCsv(csvRows)], { type: 'text/csv;charset=utf-8' });
+
+    state.lastPdfName = `sanitized_${state.fileStem}.pdf`;
+    state.lastCsvName = `lookup_${state.fileStem}.csv`;
+
+    state.lastPdfUrl = URL.createObjectURL(state.lastPdfBlob);
+    state.lastCsvUrl = URL.createObjectURL(state.lastCsvBlob);
+    state.pdfDownloaded = false;
+    state.csvDownloaded = false;
+
+    els.pdfOutName.textContent = state.lastPdfName;
+    els.csvOutName.textContent = state.lastCsvName;
+    els.doneSummary.textContent =
+      `Processed ${totalPages} page${totalPages === 1 ? '' : 's'} into ${chunkCount} submission${chunkCount === 1 ? '' : 's'}.`;
+
+    updateDownloadStepUI();
+    els.doneBanner.classList.remove('hidden');
+    els.downloadPdfBtn.focus();
+  } catch (err) {
+    showInlineError(els.sanitizeError, `Sanitization failed: ${err.message}`);
+  } finally {
+    state.isProcessing = false;
+    updateControls();
+  }
+}
+
+// =====================================================================
+// TAB 2: APPLY FEEDBACK
+// =====================================================================
+
+function parseCsvRows(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i += 1;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function parseLookupCsv(text) {
+  const cleaned = text.replace(/^\uFEFF/, '');
+  const rawRows = parseCsvRows(cleaned).filter((r) => r.some((cell) => cell.trim() !== ''));
+  if (rawRows.length < 2) {
+    throw new Error('Lookup CSV must contain a header row and at least one data row.');
+  }
+
+  const headers = rawRows[0].map((h) => h.trim());
+  const pageIdIdx = headers.indexOf('page_id');
+  const origPageIdx = headers.indexOf('original_page_number');
+  const subIdIdx = headers.indexOf('submission_id');
+  const chunkIdx = headers.indexOf('chunk_index');
+  const offsetIdx = headers.indexOf('page_offset');
+
+  if (pageIdIdx === -1 || origPageIdx === -1) {
+    throw new Error('Lookup CSV is missing required columns: page_id and original_page_number.');
+  }
+
+  const map = new Map();
+  for (let i = 1; i < rawRows.length; i += 1) {
+    const r = rawRows[i];
+    const pageId = String(r[pageIdIdx] ?? '').trim();
+    const origPage = parseInt(String(r[origPageIdx] ?? '').trim(), 10);
+    if (!pageId || !Number.isFinite(origPage) || origPage < 1) continue;
+
+    map.set(pageId, {
+      page_id: pageId,
+      submission_id: subIdIdx >= 0 ? String(r[subIdIdx] ?? '').trim() : '',
+      original_page_number: origPage,
+      chunk_index: chunkIdx >= 0 ? parseInt(String(r[chunkIdx] ?? ''), 10) || null : null,
+      page_offset: offsetIdx >= 0 ? parseInt(String(r[offsetIdx] ?? ''), 10) || null : null,
+    });
+  }
+
+  if (map.size === 0) {
+    throw new Error('No valid page_id rows were found in the lookup CSV.');
+  }
+  return map;
+}
+
+function normalizeAnnotation(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+
+  let xMin;
+  let yMin;
+  let xMax;
+  let yMax;
+  if (Array.isArray(raw.bbox) && raw.bbox.length === 4) {
+    [xMin, yMin, xMax, yMax] = raw.bbox.map(Number);
+  } else if (raw.bbox && typeof raw.bbox === 'object') {
+    xMin = Number(raw.bbox.x_min ?? raw.bbox.x0 ?? raw.bbox.left);
+    yMin = Number(raw.bbox.y_min ?? raw.bbox.y0 ?? raw.bbox.top);
+    xMax = Number(raw.bbox.x_max ?? raw.bbox.x1 ?? raw.bbox.right);
+    yMax = Number(raw.bbox.y_max ?? raw.bbox.y1 ?? raw.bbox.bottom);
+  } else {
+    xMin = Number(raw.x_min);
+    yMin = Number(raw.y_min);
+    xMax = Number(raw.x_max);
+    yMax = Number(raw.y_max);
+  }
+
+  if (![xMin, yMin, xMax, yMax].every((n) => Number.isFinite(n))) {
+    return null;
+  }
+
+  const u1 = clamp01(Math.min(xMin, xMax));
+  const v1 = clamp01(Math.min(yMin, yMax));
+  const u2 = clamp01(Math.max(xMin, xMax));
+  const v2 = clamp01(Math.max(yMin, yMax));
+  if (u2 <= u1 || v2 <= v1) return null;
+
+  const status = String(raw.status ?? raw.kind ?? raw.type ?? 'note').toLowerCase().trim();
+  const errorType = String(raw.error_type ?? '').toLowerCase().trim();
+  const badgeLabel = String(raw.badge_label ?? '').trim();
+  const noteText = String(raw.feedback ?? raw.note ?? raw.message ?? raw.comment ?? '').trim();
+  const ptsEarned = raw.points_earned ?? raw.earned_points ?? raw.score ?? null;
+  const ptsMax = raw.max_points ?? raw.points_possible ?? null;
+
+  return {
+    u1,
+    v1,
+    u2,
+    v2,
+    status,
+    errorType,
+    badgeLabel,
+    noteText,
+    ptsEarned: ptsEarned !== null && ptsEarned !== '' && Number.isFinite(Number(ptsEarned)) ? Number(ptsEarned) : null,
+    ptsMax: ptsMax !== null && ptsMax !== '' && Number.isFinite(Number(ptsMax)) ? Number(ptsMax) : null,
+  };
+}
+
+function getAnnotationStyle(ann) {
+  const unitErrors = ['missing_unit', 'unit_error'];
+  let label = 'NOTE';
+  let stroke = '#475569';
+  let fill = 'rgba(71, 85, 105, 0.08)';
+  let pdfStroke = [0.28, 0.33, 0.41];
+  let pdfFill = [0.28, 0.33, 0.41];
+  let pdfOpacity = 0.08;
+  let isPrompt = false;
+
+  if (ann.status === 'correct') {
+    label = 'CAS OK';
+    stroke = '#15803d';
+    fill = 'rgba(21, 128, 61, 0.12)';
+    pdfStroke = [0.08, 0.5, 0.24];
+    pdfFill = [0.08, 0.5, 0.24];
+    pdfOpacity = 0.11;
+  } else if (ann.status === 'ecf') {
+    label = 'ECF';
+    stroke = '#0f766e';
+    fill = 'rgba(15, 118, 110, 0.12)';
+    pdfStroke = [0.06, 0.46, 0.43];
+    pdfFill = [0.06, 0.46, 0.43];
+    pdfOpacity = 0.11;
+  } else if (ann.status === 'error' && unitErrors.includes(ann.errorType)) {
+    label = 'UNIT';
+    stroke = '#b45309';
+    fill = 'rgba(217, 119, 6, 0.16)';
+    pdfStroke = [0.71, 0.33, 0.04];
+    pdfFill = [0.85, 0.47, 0.02];
+    pdfOpacity = 0.15;
+  } else if (ann.status === 'error') {
+    label = 'ERROR';
+    stroke = '#b91c1c';
+    fill = 'rgba(185, 28, 28, 0.14)';
+    pdfStroke = [0.73, 0.11, 0.11];
+    pdfFill = [0.73, 0.11, 0.11];
+    pdfOpacity = 0.13;
+  } else if (ann.status === 'unverified') {
+    label = 'UNVER';
+    stroke = '#c2410c';
+    fill = 'rgba(234, 88, 12, 0.14)';
+    pdfStroke = [0.76, 0.25, 0.05];
+    pdfFill = [0.92, 0.35, 0.05];
+    pdfOpacity = 0.13;
+  } else if (ann.status === 'prompt') {
+    label = 'PROMPT';
+    stroke = '#64748b';
+    fill = 'rgba(100, 116, 139, 0.07)';
+    pdfStroke = [0.39, 0.45, 0.55];
+    pdfFill = [0.39, 0.45, 0.55];
+    pdfOpacity = 0.06;
+    isPrompt = true;
+  }
+
+  if (ann.badgeLabel) {
+    const keepUnit = ann.errorType === 'missing_unit' && ann.badgeLabel.toUpperCase() === 'ERROR';
+    if (!keepUnit) {
+      label = ann.badgeLabel;
+    }
+  }
+
+  let badgeText = label;
+  if (ann.ptsEarned !== null && ann.ptsMax !== null) {
+    badgeText = `${label} ${formatScoreNum(ann.ptsEarned)}/${formatScoreNum(ann.ptsMax)}`;
+  }
+
+  return { label, badgeText, stroke, fill, pdfStroke, pdfFill, pdfOpacity, isPrompt };
+}
+
+function formatScoreNum(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return '';
+  return Number.isInteger(num) ? String(num) : String(Number(num.toFixed(2)));
+}
+
+function toWinAnsiSafe(text) {
+  return String(text ?? '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014\u2212]/g, '-')
+    .replace(/\u2192/g, '->')
+    .replace(/\u00D7/g, 'x')
+    .replace(/\u2713|\u2714/g, 'OK')
+    .replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
+}
+
+function getVisibleAnnotations(pageData) {
+  const rawList = Array.isArray(pageData?.annotations) ? pageData.annotations : [];
+  const normalized = [];
+  for (const raw of rawList) {
+    const ann = normalizeAnnotation(raw);
+    if (!ann) continue;
+    const style = getAnnotationStyle(ann);
+    if (style.isPrompt && !fbState.includePrompt) continue;
+    normalized.push({ ann, style });
+  }
+  return normalized;
+}
+
+/**
+ * Normalize PDF /Rotate angle to 0, 90, 180, or 270 degrees CW.
+ */
+function normalizeRotation(angle) {
+  const rounded = Math.round(Number(angle) || 0);
+  const mod = ((rounded % 360) + 360) % 360;
+  if (mod === 90 || mod === 180 || mod === 270) return mod;
+  return 0;
+}
+
+/**
+ * Map a visual normalized top-left point (u, v) in [0..1] onto
+ * unrotated PDF bottom-left user space (x, y).
+ */
+function visualPointToPdfPoint(u, v, W, H, rot) {
+  if (rot === 90) {
+    return { x: v * W, y: u * H };
+  }
+  if (rot === 180) {
+    return { x: (1 - u) * W, y: v * H };
+  }
+  if (rot === 270) {
+    return { x: (1 - v) * W, y: (1 - u) * H };
+  }
+  return { x: u * W, y: (1 - v) * H };
+}
+
+/**
+ * Map a visual normalized rect [u1, v1, u2, v2] to unrotated PDF rect coords.
+ */
+function visualRectToPdfRect(u1, v1, u2, v2, W, H, rot) {
+  const p1 = visualPointToPdfPoint(u1, v1, W, H, rot);
+  const p2 = visualPointToPdfPoint(u2, v2, W, H, rot);
+  return {
+    x: Math.min(p1.x, p2.x),
+    y: Math.min(p1.y, p2.y),
+    width: Math.abs(p2.x - p1.x),
+    height: Math.abs(p2.y - p1.y),
+  };
+}
+
+function rebuildFeedbackMatches() {
+  fbState.matchedPages = [];
+  fbState.warnings = [];
+  fbState.totalAnnotationsToStamp = 0;
+
+  if (!fbState.pdfDoc || fbState.lookupByPageId.size === 0 || !fbState.feedbackData) {
+    updateFbSummaryUI();
+    updateFbControls();
+    renderFbPreviewPage();
+    return;
+  }
+
+  const pages = Array.isArray(fbState.feedbackData.pages) ? fbState.feedbackData.pages : [];
+  const matchedStudents = new Set();
+
+  for (const pageData of pages) {
+    const pageId = String(pageData?.page_id ?? '').trim();
+    if (!pageId) {
+      fbState.warnings.push('Skipped an entry in feedback.json with a missing page_id.');
+      continue;
+    }
+
+    const lookup = fbState.lookupByPageId.get(pageId);
+    if (!lookup) {
+      fbState.warnings.push(`Missing lookup mapping for page_id "${pageId}" (skipped).`);
+      continue;
+    }
+
+    const origNum = lookup.original_page_number;
+    if (origNum < 1 || origNum > fbState.numPages) {
+      fbState.warnings.push(
+        `page_id "${pageId}" maps to PDF page ${origNum}, which is outside 1..${fbState.numPages} (skipped).`
+      );
+      continue;
+    }
+
+    const sizeInfo = fbState.pageSizesByNum.get(origNum);
+    let aspectRatioDiff = null;
+    const rw = Number(pageData.rendered_width_px);
+    const rh = Number(pageData.rendered_height_px);
+    if (sizeInfo && Number.isFinite(rw) && Number.isFinite(rh) && rw > 0 && rh > 0) {
+      const pdfAspect = sizeInfo.dispW / sizeInfo.dispH;
+      const jsonAspect = rw / rh;
+      aspectRatioDiff = Math.abs(pdfAspect - jsonAspect) / pdfAspect;
+      if (aspectRatioDiff > ASPECT_RATIO_WARN_THRESHOLD) {
+        fbState.warnings.push(
+          `Aspect-ratio mismatch on ${pageId} (PDF p.${origNum}): ${(aspectRatioDiff * 100).toFixed(1)}% difference (PDF ${sizeInfo.dispW.toFixed(0)}×${sizeInfo.dispH.toFixed(0)} vs rendered ${rw}×${rh} px).`
+        );
+      }
+    }
+
+    const subId = lookup.submission_id || String(pageData.submission_id ?? '').trim();
+    const submissionData = subId ? fbState.submissionsById.get(subId) ?? null : null;
+    if (subId) matchedStudents.add(subId);
+
+    const visibleAnns = getVisibleAnnotations(pageData);
+    fbState.totalAnnotationsToStamp += visibleAnns.length;
+
+    fbState.matchedPages.push({
+      pageId,
+      submissionId: subId,
+      originalPageNumber: origNum,
+      pageData,
+      submissionData,
+      aspectRatioDiff,
+    });
+  }
+
+  // Keep preview index in bounds
+  if (fbState.previewIndex >= fbState.matchedPages.length) {
+    fbState.previewIndex = Math.max(0, fbState.matchedPages.length - 1);
+  }
+
+  // Update summary numbers
+  els.fbStatPages.textContent = String(fbState.matchedPages.length);
+  els.fbStatStudents.textContent = String(matchedStudents.size);
+  els.fbStatAnnotations.textContent = String(fbState.totalAnnotationsToStamp);
+  els.fbStatWarnings.textContent = String(fbState.warnings.length);
+
+  updateFbSummaryUI();
+  updateFbControls();
+  renderFbPreviewPage();
+}
+
+function updateFbSummaryUI() {
+  if (!fbState.pdfDoc || fbState.lookupByPageId.size === 0 || !fbState.feedbackData) {
+    els.fbStatPages.textContent = '—';
+    els.fbStatStudents.textContent = '—';
+    els.fbStatAnnotations.textContent = '—';
+    els.fbStatWarnings.textContent = '—';
+    els.fbWarningsBox.classList.add('hidden');
+    return;
+  }
+
+  let totalVisible = 0;
+  for (const mp of fbState.matchedPages) {
+    totalVisible += getVisibleAnnotations(mp.pageData).length;
+  }
+  fbState.totalAnnotationsToStamp = totalVisible;
+  els.fbStatAnnotations.textContent = String(totalVisible);
+
+  if (fbState.warnings.length > 0) {
+    els.fbWarningsList.innerHTML = '';
+    for (const w of fbState.warnings) {
+      const li = document.createElement('li');
+      li.textContent = w;
+      els.fbWarningsList.appendChild(li);
+    }
+    els.fbWarningsBox.classList.remove('hidden');
+  } else {
+    els.fbWarningsBox.classList.add('hidden');
+  }
+}
+
+function updateFbControls() {
+  const ready =
+    state.libsReady &&
+    Boolean(fbState.pdfDoc) &&
+    fbState.matchedPages.length > 0 &&
+    !fbState.isExporting;
+  els.fbDownloadBtn.disabled = !ready;
+
+  const total = fbState.matchedPages.length;
+  els.fbPrevPageBtn.disabled = total === 0 || fbState.previewIndex <= 0;
+  els.fbNextPageBtn.disabled = total === 0 || fbState.previewIndex >= total - 1;
+  els.fbPageIndicator.textContent = total > 0 ? `Page ${fbState.previewIndex + 1} of ${total}` : 'Page —';
+
+  els.fbOutNameHint.textContent = `annotated_${fbState.pdfFileStem}.pdf`;
+}
+
+async function renderFbPreviewPage() {
+  const token = ++fbState.renderToken;
+  els.fbCanvasStage.innerHTML = '';
+
+  if (fbState.matchedPages.length === 0 || !fbState.pdfDoc) {
+    els.fbPreviewEmpty.classList.remove('hidden');
+    els.fbPreviewWrap.classList.add('hidden');
+    return;
+  }
+
+  els.fbPreviewEmpty.classList.add('hidden');
+  els.fbPreviewWrap.classList.remove('hidden');
+
+  const item = fbState.matchedPages[fbState.previewIndex];
+  const visible = getVisibleAnnotations(item.pageData);
+  const subLabel = item.submissionId ? ` · ${item.submissionId}` : '';
+  els.fbPreviewMeta.textContent = `${item.pageId}${subLabel} (Original PDF p.${item.originalPageNumber}) · ${visible.length} annotation${visible.length === 1 ? '' : 's'}`;
+
+  try {
+    const page = await fbState.pdfDoc.getPage(item.originalPageNumber);
+    if (token !== fbState.renderToken) return;
+
+    const baseViewport = page.getViewport({ scale: 1 });
+    const scale = Math.min(2, PREVIEW_MAX_WIDTH / baseViewport.width);
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'preview-canvas';
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    if (token !== fbState.renderToken) return;
+
+    const overlay = document.createElement('div');
+    overlay.className = 'fb-overlay-layer';
+
+    // Score header banner
+    if (fbState.showScore && (item.submissionData || item.pageData.needs_human_review)) {
+      const banner = document.createElement('div');
+      banner.className = 'fb-score-banner';
+      if (item.submissionData && item.submissionData.total_score !== undefined) {
+        const total = formatScoreNum(item.submissionData.total_score);
+        const max = formatScoreNum(item.submissionData.max_score);
+        const scoreSpan = document.createElement('span');
+        scoreSpan.textContent = max ? `Score: ${total} / ${max}` : `Score: ${total}`;
+        banner.appendChild(scoreSpan);
+      }
+      if (item.pageData.needs_human_review) {
+        const rev = document.createElement('span');
+        rev.className = 'fb-review-pill';
+        rev.textContent = 'Review flagged';
+        banner.appendChild(rev);
+      }
+      overlay.appendChild(banner);
+    }
+
+    // Annotation highlights & badges
+    for (const { ann, style } of visible) {
+      const box = document.createElement('div');
+      box.className = 'fb-ann-box';
+      box.style.left = `${ann.u1 * 100}%`;
+      box.style.top = `${ann.v1 * 100}%`;
+      box.style.width = `${(ann.u2 - ann.u1) * 100}%`;
+      box.style.height = `${(ann.v2 - ann.v1) * 100}%`;
+      box.style.borderColor = style.stroke;
+      box.style.background = style.fill;
+      overlay.appendChild(box);
+
+      if (fbState.showBadges) {
+        const pill = document.createElement('span');
+        pill.className = 'fb-pill';
+        pill.textContent = style.badgeText;
+        pill.style.background = style.stroke;
+        pill.style.left = `${Math.min(88, ann.u1 * 100)}%`;
+        const topPct = ann.v1 > 0.04 ? (ann.v1 * 100) - 2.4 : (ann.v2 * 100) + 0.3;
+        pill.style.top = `${Math.max(0.5, Math.min(96, topPct))}%`;
+        overlay.appendChild(pill);
+      }
+
+      if (fbState.showNotes && ann.noteText && (ann.status === 'error' || ann.status === 'note' || ann.status === 'unverified' || ann.status === 'ecf')) {
+        const note = document.createElement('div');
+        note.className = 'fb-note-tag';
+        note.textContent = ann.noteText.length > 90 ? `${ann.noteText.slice(0, 87)}…` : ann.noteText;
+        note.style.left = `${Math.min(68, ann.u1 * 100)}%`;
+        note.style.top = `${Math.min(93, (ann.v2 * 100) + 0.5)}%`;
+        overlay.appendChild(note);
+      }
+    }
+
+    els.fbCanvasStage.append(canvas, overlay);
+  } catch (err) {
+    if (token !== fbState.renderToken) return;
+    els.fbCanvasStage.textContent = `Could not render page preview: ${err.message}`;
+  }
+}
+
+async function handleFbPdfSelected(file) {
+  showInlineError(els.fbError, '');
+  els.fbDoneBanner.classList.add('hidden');
+  if (!file) return;
+  if (!state.libsReady) {
+    showInlineError(els.fbError, 'Place the local libraries in privacy-bridge/lib/ first.');
+    return;
+  }
+
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const pdfDoc = await state.pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+
+    // Extract page sizes & /Rotate via pdf-lib for exact aspect-ratio checks
+    const libDoc = await state.pdfLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+    const libPages = libDoc.getPages();
+    const sizeMap = new Map();
+    libPages.forEach((p, idx) => {
+      const { width, height } = p.getSize();
+      const rot = normalizeRotation(p.getRotation().angle);
+      const dispW = rot === 90 || rot === 270 ? height : width;
+      const dispH = rot === 90 || rot === 270 ? width : height;
+      sizeMap.set(idx + 1, { width, height, rot, dispW, dispH });
+    });
+
+    fbState.pdfBytes = bytes;
+    fbState.pdfDoc = pdfDoc;
+    fbState.numPages = pdfDoc.numPages;
+    fbState.pdfFileName = file.name;
+    fbState.pdfFileStem = getFileStem(file.name);
+    fbState.pageSizesByNum = sizeMap;
+
+    els.fbPdfName.textContent = `${file.name} (${pdfDoc.numPages} page${pdfDoc.numPages === 1 ? '' : 's'})`;
+    els.fbPdfDrop.classList.add('is-loaded');
+    rebuildFeedbackMatches();
+  } catch (err) {
+    showInlineError(els.fbError, `Could not open original PDF: ${err.message}`);
+  }
+}
+
+async function handleFbCsvSelected(file) {
+  showInlineError(els.fbError, '');
+  els.fbDoneBanner.classList.add('hidden');
+  if (!file) return;
+
+  try {
+    const text = await file.text();
+    const map = parseLookupCsv(text);
+    fbState.lookupByPageId = map;
+    fbState.lookupFileName = file.name;
+    els.fbCsvName.textContent = `${file.name} (${map.size} page mapping${map.size === 1 ? '' : 's'})`;
+    els.fbCsvDrop.classList.add('is-loaded');
+    rebuildFeedbackMatches();
+  } catch (err) {
+    showInlineError(els.fbError, `Lookup CSV error: ${err.message}`);
+  }
+}
+
+async function handleFbJsonSelected(file) {
+  showInlineError(els.fbError, '');
+  els.fbDoneBanner.classList.add('hidden');
+  if (!file) return;
+
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
+    if (!data || typeof data !== 'object' || !Array.isArray(data.pages)) {
+      throw new Error('feedback.json must be an object containing a "pages" array.');
+    }
+
+    const subMap = new Map();
+    if (Array.isArray(data.submissions)) {
+      for (const s of data.submissions) {
+        const sid = String(s?.submission_id ?? '').trim();
+        if (sid) subMap.set(sid, s);
+      }
+    }
+
+    fbState.feedbackData = data;
+    fbState.feedbackFileName = file.name;
+    fbState.submissionsById = subMap;
+    els.fbJsonName.textContent = `${file.name} (${data.pages.length} page${data.pages.length === 1 ? '' : 's'})`;
+    els.fbJsonDrop.classList.add('is-loaded');
+    rebuildFeedbackMatches();
+  } catch (err) {
+    showInlineError(els.fbError, `feedback.json error: ${err.message}`);
+  }
+}
+
+async function exportAnnotatedPdf() {
+  if (!state.libsReady || !fbState.pdfBytes || fbState.matchedPages.length === 0 || fbState.isExporting) {
+    return;
+  }
+
+  fbState.isExporting = true;
+  showInlineError(els.fbError, '');
+  els.fbDoneBanner.classList.add('hidden');
+  els.fbProgressWrap.classList.remove('hidden');
+  updateFbControls();
+
+  try {
+    const { PDFDocument, StandardFonts, rgb, degrees } = state.pdfLib;
+    const pdfDoc = await PDFDocument.load(fbState.pdfBytes, { ignoreEncryption: true });
+    const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    const pages = pdfDoc.getPages();
+    const total = fbState.matchedPages.length;
+
+    for (let i = 0; i < total; i += 1) {
+      const item = fbState.matchedPages[i];
+      setFbProgress(i, total, `Stamping ${item.pageId} (PDF p.${item.originalPageNumber})…`);
+
+      const page = pages[item.originalPageNumber - 1];
+      if (!page) continue;
+
+      const { width: W, height: H } = page.getSize();
+      const rot = normalizeRotation(page.getRotation().angle);
+      const dispW = rot === 90 || rot === 270 ? H : W;
+      const dispH = rot === 90 || rot === 270 ? W : H;
+      const textRotate = degrees(rot);
+
+      const drawVisualPill = (u, v, text, bgRgb, fgRgb, fontSize, padX = 4, padY = 2) => {
+        const safeText = toWinAnsiSafe(text);
+        if (!safeText) return;
+        const tw = fontBold.widthOfTextAtSize(safeText, fontSize);
+        const pillW = tw + padX * 2;
+        const pillH = fontSize + padY * 2;
+
+        // Clamp inside visual page bounds
+        const clampedU = Math.max(0.005, Math.min(1 - pillW / dispW - 0.005, u));
+        const clampedV = Math.max(0.005, Math.min(1 - pillH / dispH - 0.005, v));
+
+        const rect = visualRectToPdfRect(
+          clampedU,
+          clampedV,
+          clampedU + pillW / dispW,
+          clampedV + pillH / dispH,
+          W,
+          H,
+          rot
+        );
+
+        page.drawRectangle({
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+          color: rgb(bgRgb[0], bgRgb[1], bgRgb[2]),
+          opacity: 0.94,
+        });
+
+        const textPt = visualPointToPdfPoint(
+          clampedU + padX / dispW,
+          clampedV + (pillH - padY) / dispH,
+          W,
+          H,
+          rot
+        );
+        page.drawText(safeText, {
+          x: textPt.x,
+          y: textPt.y,
+          size: fontSize,
+          font: fontBold,
+          color: rgb(fgRgb[0], fgRgb[1], fgRgb[2]),
+          rotate: textRotate,
+        });
+      };
+
+      // Score header banner (top-left of displayed page)
+      if (fbState.showScore && (item.submissionData || item.pageData.needs_human_review)) {
+        const scoreFontSize = Math.max(8, Math.min(11, dispW * 0.017));
+        let bannerText = '';
+        if (item.submissionData && item.submissionData.total_score !== undefined) {
+          const totalScore = formatScoreNum(item.submissionData.total_score);
+          const maxScore = formatScoreNum(item.submissionData.max_score);
+          bannerText = maxScore ? `Score: ${totalScore} / ${maxScore}` : `Score: ${totalScore}`;
+        }
+        if (item.pageData.needs_human_review) {
+          bannerText = bannerText ? `${bannerText}  [Review flagged]` : 'Review flagged';
+        }
+        if (bannerText) {
+          const padX = 6;
+          const padY = 4;
+          const safeBanner = toWinAnsiSafe(bannerText);
+          const bw = fontBold.widthOfTextAtSize(safeBanner, scoreFontSize) + padX * 2;
+          const bh = scoreFontSize + padY * 2;
+          const bu = 0.02;
+          const bv = 0.015;
+          const bRect = visualRectToPdfRect(bu, bv, bu + bw / dispW, bv + bh / dispH, W, H, rot);
+
+          page.drawRectangle({
+            x: bRect.x,
+            y: bRect.y,
+            width: bRect.width,
+            height: bRect.height,
+            color: rgb(1, 1, 1),
+            borderColor: rgb(0.12, 0.16, 0.23),
+            borderWidth: 1,
+            opacity: 0.96,
+          });
+
+          const textPt = visualPointToPdfPoint(bu + padX / dispW, bv + (bh - padY) / dispH, W, H, rot);
+          page.drawText(safeBanner, {
+            x: textPt.x,
+            y: textPt.y,
+            size: scoreFontSize,
+            font: fontBold,
+            color: item.pageData.needs_human_review ? rgb(0.71, 0.33, 0.04) : rgb(0.07, 0.09, 0.15),
+            rotate: textRotate,
+          });
+        }
+      }
+
+      // Stamp each annotation
+      const visible = getVisibleAnnotations(item.pageData);
+      const badgeSize = Math.max(6.5, Math.min(8.5, dispW * 0.013));
+      const noteSize = Math.max(6, Math.min(7.5, dispW * 0.0115));
+
+      for (const { ann, style } of visible) {
+        const pdfRect = visualRectToPdfRect(ann.u1, ann.v1, ann.u2, ann.v2, W, H, rot);
+        page.drawRectangle({
+          x: pdfRect.x,
+          y: pdfRect.y,
+          width: pdfRect.width,
+          height: pdfRect.height,
+          color: rgb(style.pdfFill[0], style.pdfFill[1], style.pdfFill[2]),
+          opacity: style.pdfOpacity,
+          borderColor: rgb(style.pdfStroke[0], style.pdfStroke[1], style.pdfStroke[2]),
+          borderWidth: 1,
+          borderOpacity: 0.85,
+        });
+
+        if (fbState.showBadges) {
+          const pillV = ann.v1 > 0.03 ? ann.v1 - (badgeSize + 4) / dispH : ann.v2 + 0.004;
+          drawVisualPill(ann.u1, pillV, style.badgeText, style.pdfStroke, [1, 1, 1], badgeSize);
+        }
+
+        if (fbState.showNotes && ann.noteText && (ann.status === 'error' || ann.status === 'note' || ann.status === 'unverified' || ann.status === 'ecf')) {
+          const safeNote = toWinAnsiSafe(ann.noteText);
+          const clipped = safeNote.length > 64 ? `${safeNote.slice(0, 61)}...` : safeNote;
+          if (clipped) {
+            const nw = fontRegular.widthOfTextAtSize(clipped, noteSize) + 6;
+            const nh = noteSize + 4;
+            const nu = Math.max(0.01, Math.min(1 - nw / dispW - 0.01, ann.u1));
+            const nv = Math.max(0.01, Math.min(1 - nh / dispH - 0.01, ann.v2 + 0.004));
+            const nRect = visualRectToPdfRect(nu, nv, nu + nw / dispW, nv + nh / dispH, W, H, rot);
+
+            page.drawRectangle({
+              x: nRect.x,
+              y: nRect.y,
+              width: nRect.width,
+              height: nRect.height,
+              color: rgb(1, 1, 1),
+              borderColor: rgb(0.58, 0.64, 0.72),
+              borderWidth: 0.5,
+              opacity: 0.92,
+            });
+            const nTextPt = visualPointToPdfPoint(nu + 3 / dispW, nv + (nh - 2) / dispH, W, H, rot);
+            page.drawText(clipped, {
+              x: nTextPt.x,
+              y: nTextPt.y,
+              size: noteSize,
+              font: fontRegular,
+              color: rgb(0.12, 0.16, 0.23),
+              rotate: textRotate,
+            });
+          }
+        }
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    setFbProgress(total, total, 'Saving annotated PDF…');
+    const outBytes = await pdfDoc.save();
+    const outBlob = new Blob([outBytes], { type: 'application/pdf' });
+    const outName = `annotated_${fbState.pdfFileStem}.pdf`;
+    const url = URL.createObjectURL(outBlob);
+    triggerDownload(url, outName);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+    els.fbDoneText.textContent = `Downloaded ${outName} (${total} page${total === 1 ? '' : 's'} stamped).`;
+    els.fbDoneBanner.classList.remove('hidden');
+  } catch (err) {
+    showInlineError(els.fbError, `Failed to export annotated PDF: ${err.message}`);
+  } finally {
+    fbState.isExporting = false;
+    updateFbControls();
+  }
+}
+
+function wireDropzone(dropEl, onFile) {
+  dropEl.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropEl.classList.add('is-dragover');
+  });
+  dropEl.addEventListener('dragleave', () => {
+    dropEl.classList.remove('is-dragover');
+  });
+  dropEl.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropEl.classList.remove('is-dragover');
+    const file = e.dataTransfer?.files?.[0] ?? null;
+    if (file) onFile(file);
+  });
+}
+
+
+// =====================================================================
+// API SETTINGS BAR & TAB 3: REVIEW & CLUSTERS
+// =====================================================================
+
+const API_URL_STORAGE_KEY = 'tally_api_base_url';
+const API_KEY_SESSION_KEY = 'tally_api_key';
+const RC_STATE_STORAGE_KEY = 'tally_review_state_v1';
+
+const rcState = {
+  feedbackData: null,
+  feedbackFileName: '',
+  clustersRaw: null,
+  clustersFileName: '',
+  // Normalized map: problemKey -> { key, problemLabel, clusters: [], assignments: [] }
+  problemsMap: new Map(),
+  activeProblemKey: null,
+  // Editable state persisted to localStorage / JSON export:
+  // clusterEdits: { "<problemKey>::<clusterId>": { points: "", feedback: "" } }
+  // studentOverrides: { "<problemKey>::<submissionId>": { points: "", note: "" } }
+  clusterEdits: {},
+  studentOverrides: {},
+  lastMergedFeedback: null,
+};
+
+function trimTrailingSlash(url) {
+  return String(url ?? '').trim().replace(/\/+$/, '');
+}
+
+function initApiSettings() {
+  try {
+    const savedUrl = localStorage.getItem(API_URL_STORAGE_KEY) || '';
+    const savedKey = sessionStorage.getItem(API_KEY_SESSION_KEY) || '';
+    els.apiBaseUrl.value = savedUrl;
+    els.apiAccessKey.value = savedKey;
+  } catch {
+    // Storage may be disabled in strict privacy contexts
+  }
+}
+
+function setApiStatus(text, kind) {
+  els.apiStatusPill.textContent = text;
+  els.apiStatusPill.classList.remove('hidden', 'is-ok', 'is-error');
+  if (kind === 'ok') els.apiStatusPill.classList.add('is-ok');
+  if (kind === 'error') els.apiStatusPill.classList.add('is-error');
+}
+
+async function testApiConnection() {
+  const baseUrl = trimTrailingSlash(els.apiBaseUrl.value);
+  els.apiBaseUrl.value = baseUrl;
+  if (!baseUrl) {
+    setApiStatus('Enter an API Base URL first.', 'error');
+    return;
+  }
+
+  try {
+    localStorage.setItem(API_URL_STORAGE_KEY, baseUrl);
+  } catch {
+    // Ignore storage errors
+  }
+
+  const headers = {};
+  const key = els.apiAccessKey.value.trim();
+  if (key) headers['X-Tally-Key'] = key;
+
+  setApiStatus('Testing…', '');
+  els.apiTestBtn.disabled = true;
+
+  try {
+    const resp = await fetch(`${baseUrl}/health`, { method: 'GET', headers });
+    const bodyText = await resp.text();
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}: ${bodyText.slice(0, 120)}`);
+    }
+    let data = {};
+    try {
+      data = JSON.parse(bodyText);
+    } catch {
+      data = {};
+    }
+    const backends = Array.isArray(data.backends)
+      ? data.backends.join(', ')
+      : typeof data.active_backends === 'object' && data.active_backends !== null
+        ? Object.keys(data.active_backends).filter((k) => data.active_backends[k]).join(', ')
+        : Array.isArray(data.active_backends)
+          ? data.active_backends.join(', ')
+          : 'ok';
+    const authLabel = data.auth_enabled === true ? 'auth: on' : data.auth_enabled === false ? 'auth: off' : '';
+    const summary = authLabel ? `OK · ${backends} · ${authLabel}` : `OK · ${backends}`;
+    setApiStatus(summary, 'ok');
+  } catch (err) {
+    setApiStatus(`Error: ${err.message}`, 'error');
+  } finally {
+    els.apiTestBtn.disabled = false;
+  }
+}
+
+function saveReviewStateToStorage() {
+  try {
+    const payload = {
+      version: 1,
+      updated_at: new Date().toISOString(),
+      activeProblemKey: rcState.activeProblemKey,
+      clusterEdits: rcState.clusterEdits,
+      studentOverrides: rcState.studentOverrides,
+    };
+    localStorage.setItem(RC_STATE_STORAGE_KEY, JSON.stringify(payload));
+    els.rcAutosaveStatus.textContent = `Saved locally at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  } catch {
+    els.rcAutosaveStatus.textContent = 'Autosave unavailable in this browser context';
+  }
+}
+
+function loadReviewStateFromStorage() {
+  try {
+    const raw = localStorage.getItem(RC_STATE_STORAGE_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (data && typeof data === 'object') {
+      if (data.clusterEdits && typeof data.clusterEdits === 'object') {
+        rcState.clusterEdits = data.clusterEdits;
+      }
+      if (data.studentOverrides && typeof data.studentOverrides === 'object') {
+        rcState.studentOverrides = data.studentOverrides;
+      }
+      if (typeof data.activeProblemKey === 'string') {
+        rcState.activeProblemKey = data.activeProblemKey;
+      }
+    }
+  } catch {
+    // Ignore malformed saved state
+  }
+}
+
+function normalizeProblemLabelKey(raw) {
+  return String(raw ?? '').trim().replace(/^problem\s+/i, '');
+}
+
+function parseReviewClustersJson(data) {
+  const map = new Map();
+  if (!data || typeof data !== 'object') {
+    throw new Error('review_clusters.json must be a JSON object.');
+  }
+
+  // Shape A: combined multi-problem { problems: { "1": {...}, "3": {...} } }
+  if (data.problems && typeof data.problems === 'object' && !Array.isArray(data.problems)) {
+    for (const [rawKey, entry] of Object.entries(data.problems)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const key = normalizeProblemLabelKey(rawKey);
+      map.set(key, {
+        key,
+        problemLabel: String(entry.problem_label ?? rawKey).trim(),
+        clusters: Array.isArray(entry.clusters) ? entry.clusters : [],
+        assignments: Array.isArray(entry.assignments) ? entry.assignments : [],
+      });
+    }
+  } else if (Array.isArray(data.clusters) || Array.isArray(data.assignments)) {
+    // Shape B: single-problem { problem_label?, clusters: [...], assignments: [...] }
+    const label = String(data.problem_label ?? data.problem ?? '1').trim();
+    const key = normalizeProblemLabelKey(label) || '1';
+    map.set(key, {
+      key,
+      problemLabel: label,
+      clusters: Array.isArray(data.clusters) ? data.clusters : [],
+      assignments: Array.isArray(data.assignments) ? data.assignments : [],
+    });
+  } else {
+    throw new Error('Expected either top-level "clusters"/"assignments" or a "problems" object.');
+  }
+
+  if (map.size === 0) {
+    throw new Error('No problem clusters found in review_clusters.json.');
+  }
+  return map;
+}
+
+function inferMaxPointsForProblem(problemKey) {
+  if (!rcState.feedbackData || !Array.isArray(rcState.feedbackData.pages)) return null;
+  const target = normalizeProblemLabelKey(problemKey).toLowerCase();
+  for (const page of rcState.feedbackData.pages) {
+    const anns = Array.isArray(page?.annotations) ? page.annotations : [];
+    for (const ann of anns) {
+      if (!ann || typeof ann !== 'object') continue;
+      const annProb = normalizeProblemLabelKey(ann.problem_label ?? ann.problem ?? '').toLowerCase();
+      const status = String(ann.status ?? '').toLowerCase();
+      const badge = String(ann.badge_label ?? '').toUpperCase();
+      if (annProb === target && (status === 'unverified' || badge === 'REVIEW')) {
+        const mp = Number(ann.max_points ?? ann.points_possible);
+        if (Number.isFinite(mp) && mp > 0) return mp;
+      }
+    }
+  }
+  return null;
+}
+
+function getClusterEditKey(problemKey, clusterId) {
+  return `${problemKey}::${clusterId}`;
+}
+
+function getStudentOverrideKey(problemKey, submissionId) {
+  return `${problemKey}::${submissionId}`;
+}
+
+function updateRcButtons() {
+  const hasClusters = rcState.problemsMap.size > 0;
+  const hasBoth = hasClusters && Boolean(rcState.feedbackData);
+  els.rcExportStateBtn.disabled = !hasClusters && Object.keys(rcState.clusterEdits).length === 0;
+  els.rcDownloadFbBtn.disabled = !hasBoth;
+  els.rcSendToFbBtn.disabled = !hasBoth;
+}
+
+function renderRcProblemPills() {
+  els.rcProblemPills.innerHTML = '';
+  if (rcState.problemsMap.size === 0) {
+    els.rcProblemEmpty.classList.remove('hidden');
+    return;
+  }
+  els.rcProblemEmpty.classList.add('hidden');
+
+  if (!rcState.activeProblemKey || !rcState.problemsMap.has(rcState.activeProblemKey)) {
+    rcState.activeProblemKey = Array.from(rcState.problemsMap.keys())[0];
+  }
+
+  for (const [key, prob] of rcState.problemsMap.entries()) {
+    const assignments = prob.assignments;
+    const total = assignments.length;
+    const needsRead = assignments.filter((a) => String(a?.triage_flag ?? '').toUpperCase().includes('NEED')).length;
+    const clear = Math.max(0, total - needsRead);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'rc-problem-pill';
+    if (key === rcState.activeProblemKey) btn.classList.add('is-active');
+
+    const title = document.createElement('span');
+    title.className = 'rc-problem-pill-title';
+    title.textContent = /^problem/i.test(prob.problemLabel) ? prob.problemLabel : `Problem ${prob.problemLabel}`;
+
+    const meta = document.createElement('span');
+    meta.className = 'rc-problem-pill-meta';
+    meta.textContent = `${total} total · ${clear} clear · ${needsRead} needs read`;
+
+    btn.append(title, meta);
+    btn.addEventListener('click', () => {
+      rcState.activeProblemKey = key;
+      saveReviewStateToStorage();
+      renderRcProblemPills();
+      renderRcClusters();
+    });
+    els.rcProblemPills.appendChild(btn);
+  }
+}
+
+function renderRcClusters() {
+  els.rcClustersContainer.innerHTML = '';
+  const prob = rcState.activeProblemKey ? rcState.problemsMap.get(rcState.activeProblemKey) : null;
+  if (!prob) {
+    els.rcClustersEmpty.classList.remove('hidden');
+    return;
+  }
+  els.rcClustersEmpty.classList.add('hidden');
+
+  const inferredMax = inferMaxPointsForProblem(prob.key);
+  const assignmentsByCluster = new Map();
+  for (const c of prob.clusters) {
+    const cid = String(c?.cluster_id ?? c?.id ?? '');
+    assignmentsByCluster.set(cid, []);
+  }
+  for (const a of prob.assignments) {
+    const cid = String(a?.cluster_id ?? '');
+    if (!assignmentsByCluster.has(cid)) {
+      assignmentsByCluster.set(cid, []);
+    }
+    assignmentsByCluster.get(cid).push(a);
+  }
+
+  for (const cluster of prob.clusters) {
+    const cid = String(cluster?.cluster_id ?? cluster?.id ?? 'unknown');
+    const cKey = getClusterEditKey(prob.key, cid);
+    if (!rcState.clusterEdits[cKey]) {
+      rcState.clusterEdits[cKey] = { points: '', feedback: '' };
+    }
+    const edit = rcState.clusterEdits[cKey];
+    const members = assignmentsByCluster.get(cid) || [];
+
+    const card = document.createElement('article');
+    card.className = 'rc-cluster-card';
+
+    // Header
+    const header = document.createElement('div');
+    header.className = 'rc-cluster-header';
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'rc-cluster-title-row';
+
+    const h3 = document.createElement('h3');
+    h3.className = 'rc-cluster-title';
+    h3.textContent = String(cluster?.label ?? `Cluster ${cid}`);
+
+    const countPill = document.createElement('span');
+    countPill.className = 'pill';
+    countPill.textContent = `${members.length} student${members.length === 1 ? '' : 's'}`;
+    titleRow.append(h3, countPill);
+    header.appendChild(titleRow);
+
+    if (cluster?.summary) {
+      const sumP = document.createElement('p');
+      sumP.className = 'rc-cluster-summary';
+      sumP.textContent = String(cluster.summary);
+      header.appendChild(sumP);
+    }
+
+    if (cluster?.suggested_rubric_alignment) {
+      const rubDiv = document.createElement('div');
+      rubDiv.className = 'rc-rubric-hint';
+      rubDiv.textContent = `Rubric alignment: ${cluster.suggested_rubric_alignment}`;
+      header.appendChild(rubDiv);
+    }
+
+    card.appendChild(header);
+
+    // Cluster-level points & feedback inputs
+    const controls = document.createElement('div');
+    controls.className = 'rc-cluster-controls';
+
+    const ptsField = document.createElement('div');
+    ptsField.className = 'field';
+    const ptsLabel = document.createElement('label');
+    ptsLabel.textContent = inferredMax !== null ? `Cluster Points (max ${formatScoreNum(inferredMax)})` : 'Cluster Points';
+    const ptsInput = document.createElement('input');
+    ptsInput.type = 'number';
+    ptsInput.step = '0.25';
+    ptsInput.min = '0';
+    if (inferredMax !== null) ptsInput.max = String(inferredMax);
+    ptsInput.placeholder = inferredMax !== null ? `0–${formatScoreNum(inferredMax)}` : 'e.g. 2';
+    ptsInput.value = edit.points;
+    ptsInput.addEventListener('input', () => {
+      edit.points = ptsInput.value;
+      saveReviewStateToStorage();
+    });
+    ptsField.append(ptsLabel, ptsInput);
+
+    const fbField = document.createElement('div');
+    fbField.className = 'field';
+    const fbLabel = document.createElement('label');
+    fbLabel.textContent = 'Cluster Feedback';
+    const fbInput = document.createElement('input');
+    fbInput.type = 'text';
+    fbInput.placeholder = 'Feedback note applied to everyone in this cluster…';
+    fbInput.value = edit.feedback;
+    fbInput.addEventListener('input', () => {
+      edit.feedback = fbInput.value;
+      saveReviewStateToStorage();
+    });
+    fbField.append(fbLabel, fbInput);
+
+    controls.append(ptsField, fbField);
+    card.appendChild(controls);
+
+    // Student rows
+    const listDiv = document.createElement('div');
+    listDiv.className = 'rc-students-list';
+
+    for (const st of members) {
+      const subId = String(st?.submission_id ?? '').trim();
+      const sKey = getStudentOverrideKey(prob.key, subId);
+      if (!rcState.studentOverrides[sKey]) {
+        rcState.studentOverrides[sKey] = { points: '', note: '' };
+      }
+      const ov = rcState.studentOverrides[sKey];
+
+      const row = document.createElement('div');
+      row.className = 'rc-student-row';
+
+      const top = document.createElement('div');
+      top.className = 'rc-student-top';
+
+      const idSpan = document.createElement('span');
+      idSpan.className = 'rc-sub-id';
+      idSpan.textContent = subId || '(unknown submission)';
+      top.appendChild(idSpan);
+
+      const flagRaw = String(st?.triage_flag ?? 'CLEAR').toUpperCase();
+      const isNeeds = flagRaw.includes('NEED');
+      const flagBadge = document.createElement('span');
+      flagBadge.className = `rc-badge ${isNeeds ? 'rc-badge-needs' : 'rc-badge-clear'}`;
+      flagBadge.textContent = isNeeds ? 'NEEDS READ' : 'CLEAR';
+      top.appendChild(flagBadge);
+
+      const evBadge = document.createElement('span');
+      const evVerified = Boolean(st?.evidence_verified);
+      evBadge.className = `rc-badge ${evVerified ? 'rc-badge-verified' : 'rc-badge-unverified'}`;
+      evBadge.textContent = evVerified ? 'Verified quote' : 'Unverified quote';
+      top.appendChild(evBadge);
+
+      if (st?.min_ocr_conf !== undefined && st?.min_ocr_conf !== null && Number.isFinite(Number(st.min_ocr_conf))) {
+        const confSpan = document.createElement('span');
+        confSpan.className = 'rc-conf-meta';
+        confSpan.textContent = `min OCR conf: ${Number(st.min_ocr_conf).toFixed(2)}`;
+        top.appendChild(confSpan);
+      }
+
+      row.appendChild(top);
+
+      if (st?.claim_extracted) {
+        const claimDiv = document.createElement('div');
+        claimDiv.className = 'rc-student-detail';
+        claimDiv.textContent = `Claim: ${st.claim_extracted}`;
+        row.appendChild(claimDiv);
+      }
+
+      if (st?.evidence_quote) {
+        const quoteDiv = document.createElement('div');
+        quoteDiv.className = 'rc-student-detail';
+        const qLabel = document.createTextNode('Quote: ');
+        const qCode = document.createElement('span');
+        qCode.className = 'rc-quote';
+        qCode.textContent = String(st.evidence_quote);
+        quoteDiv.append(qLabel, qCode);
+        row.appendChild(quoteDiv);
+      }
+
+      if (st?.triage_reason) {
+        const reasonDiv = document.createElement('div');
+        reasonDiv.className = 'rc-triage-reason';
+        reasonDiv.textContent = `Triage reason: ${st.triage_reason}`;
+        row.appendChild(reasonDiv);
+      }
+
+      const ovRow = document.createElement('div');
+      ovRow.className = 'rc-override-row';
+
+      const ovPts = document.createElement('input');
+      ovPts.type = 'number';
+      ovPts.step = '0.25';
+      ovPts.min = '0';
+      if (inferredMax !== null) ovPts.max = String(inferredMax);
+      ovPts.placeholder = 'Override pts';
+      ovPts.value = ov.points;
+      ovPts.addEventListener('input', () => {
+        ov.points = ovPts.value;
+        saveReviewStateToStorage();
+      });
+
+      const ovNote = document.createElement('input');
+      ovNote.type = 'text';
+      ovNote.placeholder = 'Optional per-student override note';
+      ovNote.value = ov.note;
+      ovNote.addEventListener('input', () => {
+        ov.note = ovNote.value;
+        saveReviewStateToStorage();
+      });
+
+      ovRow.append(ovPts, ovNote);
+      row.appendChild(ovRow);
+      listDiv.appendChild(row);
+    }
+
+    card.appendChild(listDiv);
+    els.rcClustersContainer.appendChild(card);
+  }
+}
+
+function buildMergedFeedbackJson() {
+  if (!rcState.feedbackData) {
+    throw new Error('Load feedback.json first.');
+  }
+  const copy = JSON.parse(JSON.stringify(rcState.feedbackData));
+  const pages = Array.isArray(copy.pages) ? copy.pages : [];
+  let updatedAnnotations = 0;
+
+  // Build map of submission_id -> page indices if pages carry submission_id
+  for (const [, prob] of rcState.problemsMap.entries()) {
+    const targetProb = normalizeProblemLabelKey(prob.key).toLowerCase();
+
+    for (const assignment of prob.assignments) {
+      const subId = String(assignment?.submission_id ?? '').trim();
+      const cid = String(assignment?.cluster_id ?? '').trim();
+      if (!subId) continue;
+
+      const cEdit = rcState.clusterEdits[getClusterEditKey(prob.key, cid)] || { points: '', feedback: '' };
+      const sOv = rcState.studentOverrides[getStudentOverrideKey(prob.key, subId)] || { points: '', note: '' };
+
+      const rawPts = sOv.points !== '' ? sOv.points : cEdit.points;
+      const pts = rawPts !== '' && Number.isFinite(Number(rawPts)) ? Number(rawPts) : null;
+      const note = (sOv.note || cEdit.feedback || '').trim();
+      if (pts === null && !note) continue;
+
+      // Apply to matching REVIEW/unverified annotation on that submission + problem_label
+      for (const page of pages) {
+        const pageSubId = String(page?.submission_id ?? '').trim();
+        if (pageSubId && pageSubId !== subId) continue;
+
+        const anns = Array.isArray(page?.annotations) ? page.annotations : [];
+        for (const ann of anns) {
+          if (!ann || typeof ann !== 'object') continue;
+          const annProb = normalizeProblemLabelKey(ann.problem_label ?? ann.problem ?? '').toLowerCase();
+          if (annProb && annProb !== targetProb) continue;
+
+          const status = String(ann.status ?? '').toLowerCase();
+          const badge = String(ann.badge_label ?? '').toUpperCase();
+          if (status === 'unverified' || badge === 'REVIEW' || badge === 'TEACHER') {
+            if (pts !== null) ann.points_earned = pts;
+            if (note) {
+              ann.feedback_text = note;
+              ann.feedback = note;
+            }
+            ann.status = 'correct';
+            ann.badge_label = 'TEACHER';
+            updatedAnnotations += 1;
+          }
+        }
+      }
+    }
+  }
+
+  // Recompute each submission's total_score and summary_text cleanly
+  if (Array.isArray(copy.submissions)) {
+    for (const sub of copy.submissions) {
+      const subId = String(sub?.submission_id ?? '').trim();
+      if (!subId) continue;
+
+      let total = 0;
+      let counted = 0;
+      let hasReviewLeft = false;
+      for (const page of pages) {
+        if (String(page?.submission_id ?? '').trim() !== subId) continue;
+        const anns = Array.isArray(page?.annotations) ? page.annotations : [];
+        for (const ann of anns) {
+          const pe = Number(ann?.points_earned);
+          if (ann?.points_earned !== null && ann?.points_earned !== undefined && ann?.points_earned !== '' && Number.isFinite(pe)) {
+            total += pe;
+            counted += 1;
+          }
+          const st = String(ann?.status ?? '').toLowerCase();
+          const bl = String(ann?.badge_label ?? '').toUpperCase();
+          if (st === 'unverified' || bl === 'REVIEW') {
+            hasReviewLeft = true;
+          }
+        }
+        if (page) page.needs_human_review = hasReviewLeft;
+      }
+
+      if (counted > 0) {
+        sub.total_score = Number(total.toFixed(2));
+        const maxStr = sub.max_score !== undefined && sub.max_score !== null ? ` / ${formatScoreNum(sub.max_score)}` : '';
+        sub.summary_text = `Score: ${formatScoreNum(sub.total_score)}${maxStr} (teacher cluster grades applied).`;
+      }
+    }
+  }
+
+  return { merged: copy, updatedAnnotations };
+}
+
+async function handleRcFbSelected(file) {
+  showInlineError(els.rcError, '');
+  els.rcApplyStatus.classList.add('hidden');
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!data || typeof data !== 'object' || !Array.isArray(data.pages)) {
+      throw new Error('feedback.json must contain a "pages" array.');
+    }
+    rcState.feedbackData = data;
+    rcState.feedbackFileName = file.name;
+    els.rcFbName.textContent = `${file.name} (${data.pages.length} page${data.pages.length === 1 ? '' : 's'})`;
+    els.rcFbDrop.classList.add('is-loaded');
+    renderRcClusters();
+    updateRcButtons();
+  } catch (err) {
+    showInlineError(els.rcError, `feedback.json error: ${err.message}`);
+  }
+}
+
+async function handleRcClustersSelected(file) {
+  showInlineError(els.rcError, '');
+  els.rcApplyStatus.classList.add('hidden');
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const map = parseReviewClustersJson(data);
+    rcState.clustersRaw = data;
+    rcState.clustersFileName = file.name;
+    rcState.problemsMap = map;
+    if (!rcState.activeProblemKey || !map.has(rcState.activeProblemKey)) {
+      rcState.activeProblemKey = Array.from(map.keys())[0];
+    }
+    els.rcClustersName.textContent = `${file.name} (${map.size} problem${map.size === 1 ? '' : 's'})`;
+    els.rcClustersDrop.classList.add('is-loaded');
+    renderRcProblemPills();
+    renderRcClusters();
+    updateRcButtons();
+  } catch (err) {
+    showInlineError(els.rcError, `review_clusters.json error: ${err.message}`);
+  }
+}
+
+function exportReviewStateFile() {
+  const payload = {
+    version: 1,
+    exported_at: new Date().toISOString(),
+    activeProblemKey: rcState.activeProblemKey,
+    clusterEdits: rcState.clusterEdits,
+    studentOverrides: rcState.studentOverrides,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  triggerDownload(url, 'review_state.json');
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+async function importReviewStateFile(file) {
+  showInlineError(els.rcError, '');
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!data || typeof data !== 'object') {
+      throw new Error('Invalid review state JSON.');
+    }
+    rcState.clusterEdits = data.clusterEdits && typeof data.clusterEdits === 'object' ? data.clusterEdits : {};
+    rcState.studentOverrides = data.studentOverrides && typeof data.studentOverrides === 'object' ? data.studentOverrides : {};
+    if (typeof data.activeProblemKey === 'string' && rcState.problemsMap.has(data.activeProblemKey)) {
+      rcState.activeProblemKey = data.activeProblemKey;
+    }
+    saveReviewStateToStorage();
+    renderRcProblemPills();
+    renderRcClusters();
+    els.rcAutosaveStatus.textContent = `Loaded state from ${file.name}`;
+  } catch (err) {
+    showInlineError(els.rcError, `Could not load review state: ${err.message}`);
+  }
+}
+
+function downloadMergedFeedback() {
+  showInlineError(els.rcError, '');
+  try {
+    const { merged, updatedAnnotations } = buildMergedFeedbackJson();
+    rcState.lastMergedFeedback = merged;
+    const blob = new Blob([JSON.stringify(merged, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    triggerDownload(url, 'feedback_updated.json');
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    els.rcApplyStatusText.textContent = `Downloaded feedback_updated.json (${updatedAnnotations} annotation${updatedAnnotations === 1 ? '' : 's'} updated).`;
+    els.rcApplyStatus.classList.remove('hidden');
+  } catch (err) {
+    showInlineError(els.rcError, err.message);
+  }
+}
+
+function sendMergedFeedbackToTab2() {
+  showInlineError(els.rcError, '');
+  try {
+    const { merged, updatedAnnotations } = buildMergedFeedbackJson();
+    rcState.lastMergedFeedback = merged;
+
+    const subMap = new Map();
+    if (Array.isArray(merged.submissions)) {
+      for (const s of merged.submissions) {
+        const sid = String(s?.submission_id ?? '').trim();
+        if (sid) subMap.set(sid, s);
+      }
+    }
+
+    fbState.feedbackData = merged;
+    fbState.feedbackFileName = 'feedback_updated.json (from Review & Clusters)';
+    fbState.submissionsById = subMap;
+    els.fbJsonName.textContent = `feedback_updated.json (${merged.pages.length} pages · from Tab 3)`;
+    els.fbJsonDrop.classList.add('is-loaded');
+
+    els.rcApplyStatusText.textContent = `Sent updated feedback.json (${updatedAnnotations} annotation${updatedAnnotations === 1 ? '' : 's'} updated) to Apply Feedback.`;
+    els.rcApplyStatus.classList.remove('hidden');
+
+    switchTab('feedback');
+    rebuildFeedbackMatches();
+  } catch (err) {
+    showInlineError(els.rcError, err.message);
+  }
+}
+
+function bindEvents() {
+  // API Settings bar
+  els.apiSettingsToggle.addEventListener('click', () => {
+    const willOpen = els.apiSettingsBar.classList.contains('hidden');
+    els.apiSettingsBar.classList.toggle('hidden', !willOpen);
+    els.apiSettingsToggle.setAttribute('aria-expanded', String(willOpen));
+  });
+  els.apiBaseUrl.addEventListener('change', () => {
+    const trimmed = trimTrailingSlash(els.apiBaseUrl.value);
+    els.apiBaseUrl.value = trimmed;
+    try {
+      localStorage.setItem(API_URL_STORAGE_KEY, trimmed);
+    } catch {
+      // Ignore storage errors
+    }
+  });
+  els.apiAccessKey.addEventListener('input', () => {
+    try {
+      sessionStorage.setItem(API_KEY_SESSION_KEY, els.apiAccessKey.value);
+    } catch {
+      // Ignore storage errors
+    }
+  });
+  els.apiKeyClearBtn.addEventListener('click', () => {
+    els.apiAccessKey.value = '';
+    try {
+      sessionStorage.removeItem(API_KEY_SESSION_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  });
+  els.apiTestBtn.addEventListener('click', testApiConnection);
+
+  // Tabs
+  els.tabBtnRedact.addEventListener('click', () => switchTab('redact'));
+  els.tabBtnFeedback.addEventListener('click', () => switchTab('feedback'));
+  els.tabBtnReview.addEventListener('click', () => switchTab('review'));
+
+  // Tab 1: Redact
+  els.pdfInput.addEventListener('change', () => {
+    handlePdfSelected(els.pdfInput.files?.[0] ?? null);
+  });
+
+  els.pagesPerSubmission.addEventListener('change', () => {
+    const parsed = parseInt(els.pagesPerSubmission.value, 10);
+    const clamped = Number.isFinite(parsed) ? Math.max(1, Math.min(50, parsed)) : 1;
+    els.pagesPerSubmission.value = String(clamped);
+    state.pagesPerSubmission = clamped;
+    if (state.clonePage1Boxes) {
+      syncClonesFromPage1();
+    }
+    const maxChunk = Math.max(0, getChunkCount() - 1);
+    if (state.previewChunkIndex > maxChunk) {
+      state.previewChunkIndex = maxChunk;
+    }
+    updateControls();
+    renderPreviewChunk();
+  });
+
+  els.idPrefix.addEventListener('input', () => {
+    state.idPrefix = els.idPrefix.value;
+    updateBadgePreview();
+  });
+
+  els.clonePage1Toggle.addEventListener('change', () => {
+    state.clonePage1Boxes = els.clonePage1Toggle.checked;
+    if (state.clonePage1Boxes) {
+      syncClonesFromPage1();
+    }
+    refreshAllVisibleOffsets();
+  });
+
+  els.prevChunkBtn.addEventListener('click', () => {
+    if (state.previewChunkIndex > 0) {
+      state.previewChunkIndex -= 1;
+      updateControls();
+      renderPreviewChunk();
+    }
+  });
+
+  els.nextChunkBtn.addEventListener('click', () => {
+    if (state.previewChunkIndex < getChunkCount() - 1) {
+      state.previewChunkIndex += 1;
+      updateControls();
+      renderPreviewChunk();
+    }
+  });
+
+  els.clearAllBtn.addEventListener('click', () => {
+    clearAllBoxes();
+    refreshAllVisibleOffsets();
+  });
+
+  els.sanitizeBtn.addEventListener('click', runSanitization);
+  els.downloadPdfBtn.addEventListener('click', handleDownloadPdf);
+  els.downloadCsvBtn.addEventListener('click', handleDownloadCsv);
+
+  document.addEventListener('keydown', (event) => {
+    if (state.activeTab !== 'redact' || state.isProcessing || !state.selectedBox) return;
+    if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+    const active = document.activeElement;
+    if (
+      active &&
+      (active.tagName === 'INPUT' ||
+        active.tagName === 'TEXTAREA' ||
+        active.tagName === 'SELECT' ||
+        active.isContentEditable)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const { offset, boxId } = state.selectedBox;
+    if (deleteBoxById(offset, boxId)) {
+      refreshAllVisibleOffsets();
+    }
+  });
+
+  // Tab 2: Apply Feedback
+  els.fbPdfInput.addEventListener('change', () => {
+    handleFbPdfSelected(els.fbPdfInput.files?.[0] ?? null);
+  });
+  els.fbCsvInput.addEventListener('change', () => {
+    handleFbCsvSelected(els.fbCsvInput.files?.[0] ?? null);
+  });
+  els.fbJsonInput.addEventListener('change', () => {
+    handleFbJsonSelected(els.fbJsonInput.files?.[0] ?? null);
+  });
+
+  wireDropzone(els.fbPdfDrop, handleFbPdfSelected);
+  wireDropzone(els.fbCsvDrop, handleFbCsvSelected);
+  wireDropzone(els.fbJsonDrop, handleFbJsonSelected);
+
+  els.fbOptBadges.addEventListener('change', () => {
+    fbState.showBadges = els.fbOptBadges.checked;
+    updateFbSummaryUI();
+    renderFbPreviewPage();
+  });
+  els.fbOptNotes.addEventListener('change', () => {
+    fbState.showNotes = els.fbOptNotes.checked;
+    renderFbPreviewPage();
+  });
+  els.fbOptScore.addEventListener('change', () => {
+    fbState.showScore = els.fbOptScore.checked;
+    renderFbPreviewPage();
+  });
+  els.fbOptPrompt.addEventListener('change', () => {
+    fbState.includePrompt = els.fbOptPrompt.checked;
+    updateFbSummaryUI();
+    renderFbPreviewPage();
+  });
+
+  els.fbPrevPageBtn.addEventListener('click', () => {
+    if (fbState.previewIndex > 0) {
+      fbState.previewIndex -= 1;
+      updateFbControls();
+      renderFbPreviewPage();
+    }
+  });
+  els.fbNextPageBtn.addEventListener('click', () => {
+    if (fbState.previewIndex < fbState.matchedPages.length - 1) {
+      fbState.previewIndex += 1;
+      updateFbControls();
+      renderFbPreviewPage();
+    }
+  });
+
+  els.fbDownloadBtn.addEventListener('click', exportAnnotatedPdf);
+
+  // Tab 3: Review & Clusters
+  els.rcFbInput.addEventListener('change', () => {
+    handleRcFbSelected(els.rcFbInput.files?.[0] ?? null);
+  });
+  els.rcClustersInput.addEventListener('change', () => {
+    handleRcClustersSelected(els.rcClustersInput.files?.[0] ?? null);
+  });
+  wireDropzone(els.rcFbDrop, handleRcFbSelected);
+  wireDropzone(els.rcClustersDrop, handleRcClustersSelected);
+
+  els.rcExportStateBtn.addEventListener('click', exportReviewStateFile);
+  els.rcImportStateInput.addEventListener('change', () => {
+    importReviewStateFile(els.rcImportStateInput.files?.[0] ?? null);
+    els.rcImportStateInput.value = '';
+  });
+  els.rcDownloadFbBtn.addEventListener('click', downloadMergedFeedback);
+  els.rcSendToFbBtn.addEventListener('click', sendMergedFeedbackToTab2);
+}
+
+initApiSettings();
+loadReviewStateFromStorage();
+bindEvents();
+updateBadgePreview();
+updateRcButtons();
+initLibraries();
