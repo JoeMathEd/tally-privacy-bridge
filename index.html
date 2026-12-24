@@ -206,80 +206,77 @@
           </div>
         </div>
 
-        <div id="done-banner" class="download-panel hidden" role="status" aria-live="polite">
-          <div class="download-panel-header">
-            <strong>Your anonymous files are ready</strong>
-            <span id="done-summary"></span>
-          </div>
-          <div class="download-steps">
-            <div id="step-pdf-card" class="download-step is-active">
-              <div class="download-step-top">
-                <span id="pdf-step-badge" class="step-badge" aria-hidden="true">1</span>
-                <div class="download-step-meta">
-                  <div class="download-step-title">Anonymous PDF</div>
-                  <code id="pdf-out-name" class="download-step-filename"></code>
-                </div>
-                <span id="pdf-step-status" class="download-step-status">Next</span>
-              </div>
-              <button id="download-pdf-btn" class="btn btn-primary download-step-btn" type="button">
-                Download Sanitized PDF
-              </button>
+        <div id="done-banner" class="hero-next-card hidden" role="status" aria-live="polite">
+          <div class="hero-next-top">
+            <div>
+              <span class="hero-kicker">Names hidden — what’s next?</span>
+              <h3 id="done-summary" class="hero-title">Names hidden! Anonymized pages ready.</h3>
+              <p class="hero-sub">Only anonymized <code>SUB-XXXX</code> page images leave your browser. Student names and your lookup CSV stay right here.</p>
             </div>
-
-            <div id="step-csv-card" class="download-step">
-              <div class="download-step-top">
-                <span id="csv-step-badge" class="step-badge" aria-hidden="true">2</span>
-                <div class="download-step-meta">
-                  <div class="download-step-title">Private Answer Key Link</div>
-                  <code id="csv-out-name" class="download-step-filename"></code>
-                </div>
-                <span id="csv-step-status" class="download-step-status">Ready</span>
-              </div>
-              <p class="download-step-reminder">Keep this lookup CSV private on your computer.</p>
-              <button id="download-csv-btn" class="btn btn-secondary download-step-btn" type="button">
-                Download Lookup CSV
+            <div class="hero-cta-group">
+              <button id="ocr-run-btn" class="btn btn-primary btn-lg hero-primary-btn" type="button" disabled>
+                Send Pages to Tally →
+              </button>
+              <button id="ocr-cancel-btn" class="btn btn-ghost hidden" type="button">
+                Stop
+              </button>
+              <button id="ocr-go-step2-btn" class="btn btn-secondary btn-lg hidden" type="button">
+                Go to Step 2: Review &amp; Score →
               </button>
             </div>
           </div>
 
-          <div id="both-downloaded-note" class="both-done-note hidden">
-            <span aria-hidden="true">✓</span> Both files downloaded! Keep your lookup CSV safe for Step 3.
+          <div id="ocr-progress-wrap" class="progress-wrap hero-progress hidden" aria-live="polite">
+            <div class="progress-meta">
+              <span id="ocr-progress-label">Waiting to start…</span>
+              <span id="ocr-progress-percent">0%</span>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="ocr-progress-track">
+              <div id="ocr-progress-fill" class="progress-fill"></div>
+            </div>
           </div>
 
-          <!-- Live per-page OCR panel (sends ONLY anonymized SUB-XXXX pages) -->
-          <div class="live-ocr-panel">
-            <div class="live-ocr-head">
-              <div>
-                <strong>Optional: Read anonymized pages right now</strong>
-                <p class="hint">Sends one anonymized <code>SUB-XXXX</code> page image at a time to your configured API. Your <code>lookup_*.csv</code> and student names never leave your browser.</p>
+          <div id="ocr-status-banner" class="ocr-status-banner hidden" role="status" aria-live="polite">
+            <span id="ocr-status-text"></span>
+          </div>
+          <p id="ocr-error" class="inline-error hidden" role="alert"></p>
+
+          <div class="hero-downloads">
+            <div class="hero-downloads-label">Save local copies before closing:</div>
+            <div class="download-steps download-steps-quiet">
+              <div id="step-pdf-card" class="download-step download-step-quiet is-active">
+                <div class="download-step-top">
+                  <span id="pdf-step-badge" class="step-badge" aria-hidden="true">1</span>
+                  <div class="download-step-meta">
+                    <div class="download-step-title">Anonymous PDF</div>
+                    <code id="pdf-out-name" class="download-step-filename"></code>
+                  </div>
+                  <span id="pdf-step-status" class="download-step-status">Ready</span>
+                </div>
+                <button id="download-pdf-btn" class="btn btn-secondary btn-sm download-step-btn" type="button">
+                  Download Sanitized PDF
+                </button>
               </div>
-              <div class="live-ocr-actions">
-                <button id="ocr-run-btn" class="btn btn-primary" type="button" disabled>
-                  Read Pages with Tally
-                </button>
-                <button id="ocr-cancel-btn" class="btn btn-ghost hidden" type="button">
-                  Stop
-                </button>
-                <button id="ocr-go-step2-btn" class="btn btn-secondary hidden" type="button">
-                  Go to Step 2: Review &amp; Score →
+
+              <div id="step-csv-card" class="download-step download-step-quiet">
+                <div class="download-step-top">
+                  <span id="csv-step-badge" class="step-badge" aria-hidden="true">2</span>
+                  <div class="download-step-meta">
+                    <div class="download-step-title">Private Lookup CSV</div>
+                    <code id="csv-out-name" class="download-step-filename"></code>
+                  </div>
+                  <span id="csv-step-status" class="download-step-status">Save locally</span>
+                </div>
+                <p class="download-step-reminder">Remember to save this private lookup CSV locally before closing.</p>
+                <button id="download-csv-btn" class="btn btn-secondary btn-sm download-step-btn" type="button">
+                  Download Lookup CSV
                 </button>
               </div>
             </div>
 
-            <div id="ocr-progress-wrap" class="progress-wrap hidden" aria-live="polite">
-              <div class="progress-meta">
-                <span id="ocr-progress-label">Waiting to start…</span>
-                <span id="ocr-progress-percent">0%</span>
-              </div>
-              <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="ocr-progress-track">
-                <div id="ocr-progress-fill" class="progress-fill"></div>
-              </div>
+            <div id="both-downloaded-note" class="both-done-note hidden">
+              <span aria-hidden="true">✓</span> Both local copies saved! Keep your lookup CSV safe for Step 3.
             </div>
-
-            <div id="ocr-status-banner" class="ocr-status-banner hidden" role="status" aria-live="polite">
-              <span id="ocr-status-text"></span>
-            </div>
-            <p id="ocr-error" class="inline-error hidden" role="alert"></p>
           </div>
         </div>
 
@@ -375,25 +372,29 @@
         </div>
       </section>
 
-      <!-- Offline JSON fallback loader (preserved intact) -->
-      <section class="card">
-        <div class="card-head">
-          <h2>Load saved grading files <span class="optional">(offline fallback)</span></h2>
-          <p class="hint-lg">Drop your <code>feedback.json</code> and <code>review_clusters.json</code> to score similar student answers offline.</p>
-        </div>
-        <div class="fb-inputs-grid rc-inputs-grid">
-          <label id="rc-fb-drop" class="fb-dropzone" for="rc-fb-input">
-            <input id="rc-fb-input" type="file" accept="application/json,.json" />
-            <span class="fb-drop-title">Feedback file (<code>feedback.json</code>)</span>
-            <span id="rc-fb-name" class="fb-drop-file">Drop file here or click to choose</span>
-          </label>
-          <label id="rc-clusters-drop" class="fb-dropzone" for="rc-clusters-input">
-            <input id="rc-clusters-input" type="file" accept="application/json,.json" />
-            <span class="fb-drop-title">Answer groups (<code>review_clusters.json</code>)</span>
-            <span id="rc-clusters-name" class="fb-drop-file">Drop file here or click to choose</span>
-          </label>
-        </div>
-        <p id="rc-error" class="inline-error hidden" role="alert"></p>
+      <!-- Quiet collapsible offline JSON fallback loader (preserved intact) -->
+      <section class="card offline-fallback-card">
+        <details class="offline-fallback-details">
+          <summary class="offline-fallback-summary">
+            <span>Already have batch JSON files?</span>
+            <small>Load saved <code>feedback.json</code> or <code>review_clusters.json</code> offline</small>
+          </summary>
+          <div class="offline-fallback-body">
+            <div class="fb-inputs-grid rc-inputs-grid">
+              <label id="rc-fb-drop" class="fb-dropzone" for="rc-fb-input">
+                <input id="rc-fb-input" type="file" accept="application/json,.json" />
+                <span class="fb-drop-title">Feedback file (<code>feedback.json</code>)</span>
+                <span id="rc-fb-name" class="fb-drop-file">Drop file here or click to choose</span>
+              </label>
+              <label id="rc-clusters-drop" class="fb-dropzone" for="rc-clusters-input">
+                <input id="rc-clusters-input" type="file" accept="application/json,.json" />
+                <span class="fb-drop-title">Answer groups (<code>review_clusters.json</code>)</span>
+                <span id="rc-clusters-name" class="fb-drop-file">Drop file here or click to choose</span>
+              </label>
+            </div>
+            <p id="rc-error" class="inline-error hidden" role="alert"></p>
+          </div>
+        </details>
       </section>
 
       <section class="card">

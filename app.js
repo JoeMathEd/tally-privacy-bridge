@@ -1401,12 +1401,12 @@ async function runSanitization() {
     els.pdfOutName.textContent = state.lastPdfName;
     els.csvOutName.textContent = state.lastCsvName;
     els.doneSummary.textContent =
-      `Processed ${totalPages} page${totalPages === 1 ? '' : 's'} into ${chunkCount} submission${chunkCount === 1 ? '' : 's'}.`;
+      `Names hidden! ${totalPages} anonymized page${totalPages === 1 ? '' : 's'} ready (${chunkCount} student${chunkCount === 1 ? '' : 's'}).`;
 
     updateDownloadStepUI();
     els.doneBanner.classList.remove('hidden');
-    els.downloadPdfBtn.focus();
-    tallySet('celebrate', 'Anonymous PDF ready! Download Step 1 and Step 2.');
+    els.ocrRunBtn.focus();
+    tallySet('wave', `Names hidden! Ready to read your ${totalPages} anonymized page${totalPages === 1 ? '' : 's'}.`);
   } catch (err) {
     showInlineError(els.sanitizeError, `Sanitization failed: ${err.message}`);
     tallySet('oops', 'Hit a snag preparing that PDF — details below.');
@@ -3059,6 +3059,8 @@ function sendMergedFeedbackToTab2() {
 // ever leave the browser. Student names and lookup_*.csv NEVER leave the browser.
 // =====================================================================
 
+const OCR_CONCURRENCY = 3;
+
 const liveState = {
   sanitizedPages: [], // Array<{ page_id, submission_id, page_offset, chunk_index, jpegBlob, width_px, height_px, fileName }>
   ocrPages: [],       // Array of /ocr-page response objects
@@ -3140,7 +3142,7 @@ function updateLiveControls() {
   const busy = liveState.isDraftingRubric || liveState.isRegrading || liveState.isClustering;
 
   els.ocrRunBtn.disabled = !hasSanitized || liveState.ocrRunning;
-  els.ocrRunBtn.textContent = liveState.ocrRunning ? 'Reading…' : hasOcr ? 'Re-read Pages with Tally' : 'Read Pages with Tally';
+  els.ocrRunBtn.textContent = liveState.ocrRunning ? 'Reading…' : hasOcr ? 'Re-read Pages with Tally' : 'Send Pages to Tally →';
   els.ocrCancelBtn.classList.toggle('hidden', !liveState.ocrRunning);
 
   els.ocrDownloadBtn.disabled = !hasOcr;
@@ -3193,14 +3195,25 @@ async function runLiveOcr() {
   updateLiveControls();
 
   const total = liveState.sanitizedPages.length;
+  const workerCount = Math.min(OCR_CONCURRENCY, total);
+  const orderedResults = new Array(total);
+  let nextIndex = 0;
+  let completed = 0;
   let reviewFlagCount = 0;
+  let firstError = null;
+  const signal = liveState.ocrAbortController.signal;
 
-  try {
-    for (let i = 0; i < total; i += 1) {
+  setOcrProgress(0, total, `Sending ${total} page${total === 1 ? '' : 's'} (${workerCount} at a time)…`);
+  tallySet('focused', `Reading ${total} page${total === 1 ? '' : 's'} (${workerCount} at a time)…`);
+
+  async function ocrWorker() {
+    while (true) {
+      if (signal.aborted || firstError) return;
+      const i = nextIndex;
+      nextIndex += 1;
+      if (i >= total) return;
+
       const p = liveState.sanitizedPages[i];
-      setOcrProgress(i, total, `Reading page ${i + 1} of ${total} (${p.page_id})…`);
-      tallySet(i % 2 === 0 ? 'focused' : 'thinking', `Reading page ${i + 1} of ${total}…`);
-
       const form = new FormData();
       form.append('file', p.jpegBlob, p.fileName);
       form.append('page_id', p.page_id);
@@ -3215,23 +3228,29 @@ async function runLiveOcr() {
           method: 'POST',
           headers: buildApiHeaders(false),
           body: form,
-          signal: liveState.ocrAbortController.signal,
+          signal,
         });
       } catch (err) {
-        if (err && err.name === 'AbortError') throw err;
-        throw new Error(formatApiError(err));
+        if (err && err.name === 'AbortError') return;
+        firstError = firstError || new Error(formatApiError(err));
+        liveState.ocrAbortController.abort();
+        return;
       }
 
       const bodyText = await resp.text();
       if (!resp.ok) {
-        throw new Error(formatApiError(null, resp.status, bodyText));
+        firstError = firstError || new Error(formatApiError(null, resp.status, bodyText));
+        liveState.ocrAbortController.abort();
+        return;
       }
 
       let data;
       try {
         data = JSON.parse(bodyText);
       } catch {
-        throw new Error(`Invalid JSON returned for ${p.page_id}.`);
+        firstError = firstError || new Error(`Invalid JSON returned for ${p.page_id}.`);
+        liveState.ocrAbortController.abort();
+        return;
       }
 
       const normalizedPage = {
@@ -3241,7 +3260,9 @@ async function runLiveOcr() {
         rendered_width_px: data.rendered_width_px ?? p.width_px,
         rendered_height_px: data.rendered_height_px ?? p.height_px,
       };
-      liveState.ocrPages.push(normalizedPage);
+      orderedResults[i] = normalizedPage;
+      completed += 1;
+      liveState.ocrPages = orderedResults.filter(Boolean);
 
       const conf = Number(normalizedPage.ocr_confidence ?? normalizedPage.confidence ?? NaN);
       const flagged =
@@ -3249,8 +3270,27 @@ async function runLiveOcr() {
         Boolean(normalizedPage.needs_human_review) ||
         (Number.isFinite(conf) && conf < 0.75);
       if (flagged) reviewFlagCount += 1;
+
+      setOcrProgress(completed, total, `Reading page ${completed} of ${total} complete…`);
+      tallySet(completed % 2 === 0 ? 'focused' : 'thinking', `Finished ${completed} of ${total} pages…`);
+    }
+  }
+
+  try {
+    const workers = [];
+    for (let w = 0; w < workerCount; w += 1) {
+      workers.push(ocrWorker());
+    }
+    await Promise.all(workers);
+
+    if (firstError) throw firstError;
+    if (signal.aborted) {
+      const abortErr = new Error('Aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
     }
 
+    liveState.ocrPages = orderedResults;
     setOcrProgress(total, total, `Finished reading ${total} page${total === 1 ? '' : 's'}.`);
     els.ocrGoStep2Btn.classList.remove('hidden');
 
