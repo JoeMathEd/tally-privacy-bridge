@@ -271,9 +271,25 @@ function tallySet(nextState, optionalLine) {
   }
 }
 
+function wrapBareLatexEnvs(text) {
+  const s = String(text ?? '');
+  if (!s.includes('\\begin{')) return s;
+  if (/(\$\$|\$|\\\[|\\\()/.test(s)) return s;
+  return s.replace(
+    /(\\begin\{(?:align\*?|aligned|equation\*?|gather\*?|gathered|cases|matrix|pmatrix|bmatrix)\}[\s\S]*?\\end\{(?:align\*?|aligned|equation\*?|gather\*?|gathered|cases|matrix|pmatrix|bmatrix)\})/g,
+    '$$$$\n$1\n$$$$',
+  );
+}
+
 function renderMathIn(el) {
   if (!el || typeof window.renderMathInElement !== 'function') return;
   try {
+    if (el.childElementCount === 0 && typeof el.textContent === 'string' && el.textContent.includes('\\begin{')) {
+      const wrapped = wrapBareLatexEnvs(el.textContent);
+      if (wrapped !== el.textContent) {
+        el.textContent = wrapped;
+      }
+    }
     window.renderMathInElement(el, {
       delimiters: [
         { left: '$$', right: '$$', display: true },
@@ -3541,6 +3557,29 @@ function buildApiRubricPayload(rubricState = liveState.rubric) {
   return { rubrics };
 }
 
+function buildApiOcrPagesPayload(ocrPages = liveState.ocrPages) {
+  const list = Array.isArray(ocrPages) ? ocrPages : [];
+  const forbiddenInnerKeys = ['sanitized_page_number', 'page_id', 'submission_id', 'rendered_width_px', 'rendered_height_px'];
+
+  return list.map((pageRaw, idx) => {
+    const obj = pageRaw && typeof pageRaw === 'object' ? pageRaw : {};
+    const hasNested = obj.page_transcription && typeof obj.page_transcription === 'object' && !Array.isArray(obj.page_transcription);
+    const rawPageNum = Number(obj.sanitized_page_number ?? obj.page_number ?? idx + 1);
+    const pageNum = Number.isFinite(rawPageNum) && rawPageNum > 0 ? Math.round(rawPageNum) : idx + 1;
+
+    const trSource = hasNested ? obj.page_transcription : obj;
+    const cleanTr = { ...trSource };
+    for (const k of forbiddenInnerKeys) {
+      delete cleanTr[k];
+    }
+
+    return {
+      sanitized_page_number: pageNum,
+      page_transcription: cleanTr,
+    };
+  });
+}
+
 function normalizeRubricData(raw) {
   if (!raw || typeof raw !== 'object') {
     throw new Error('Rubric JSON must be an object or array of problems.');
@@ -4310,7 +4349,7 @@ async function runGradeAllPages() {
       method: 'POST',
       headers: buildApiHeaders(true),
       body: JSON.stringify({
-        ocr_pages: liveState.ocrPages,
+        ocr_pages: buildApiOcrPagesPayload(),
         rubric: buildApiRubricPayload(),
       }),
     });
@@ -4351,7 +4390,7 @@ async function runGradeAllPages() {
         method: 'POST',
         headers: buildApiHeaders(true),
         body: JSON.stringify({
-          ocr_pages: liveState.ocrPages,
+          ocr_pages: buildApiOcrPagesPayload(),
           rubric: buildApiRubricPayload(),
         }),
       });
@@ -4551,7 +4590,7 @@ async function runRegrade() {
       method: 'POST',
       headers: buildApiHeaders(true),
       body: JSON.stringify({
-        ocr_pages: liveState.ocrPages,
+        ocr_pages: buildApiOcrPagesPayload(),
         rubric: buildApiRubricPayload(),
       }),
     });
@@ -4619,7 +4658,7 @@ async function runCluster() {
       method: 'POST',
       headers: buildApiHeaders(true),
       body: JSON.stringify({
-        ocr_pages: liveState.ocrPages,
+        ocr_pages: buildApiOcrPagesPayload(),
         rubric: buildApiRubricPayload(),
       }),
     });
