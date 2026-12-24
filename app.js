@@ -216,6 +216,48 @@ const els = {
   rcSendToFbBtn: document.getElementById('rc-send-to-fb-btn'),
   rcApplyStatus: document.getElementById('rc-apply-status'),
   rcApplyStatusText: document.getElementById('rc-apply-status-text'),
+
+  // Advanced: OCR JSON download/import
+  ocrDownloadBtn: document.getElementById('ocr-download-btn'),
+  ocrImportInput: document.getElementById('ocr-import-input'),
+
+  // Step 1: Live per-page OCR
+  ocrRunBtn: document.getElementById('ocr-run-btn'),
+  ocrCancelBtn: document.getElementById('ocr-cancel-btn'),
+  ocrGoStep2Btn: document.getElementById('ocr-go-step2-btn'),
+  ocrProgressWrap: document.getElementById('ocr-progress-wrap'),
+  ocrProgressLabel: document.getElementById('ocr-progress-label'),
+  ocrProgressPercent: document.getElementById('ocr-progress-percent'),
+  ocrProgressTrack: document.getElementById('ocr-progress-track'),
+  ocrProgressFill: document.getElementById('ocr-progress-fill'),
+  ocrStatusBanner: document.getElementById('ocr-status-banner'),
+  ocrStatusText: document.getElementById('ocr-status-text'),
+  ocrError: document.getElementById('ocr-error'),
+
+  // Step 2: Rubric Editor + Live Regrade / Cluster
+  rcOcrChip: document.getElementById('rc-ocr-chip'),
+  rubricStatusPill: document.getElementById('rubric-status-pill'),
+  rubricToggleBtn: document.getElementById('rubric-toggle-btn'),
+  rubricBody: document.getElementById('rubric-body'),
+  rubricDraftPrompt: document.getElementById('rubric-draft-prompt'),
+  rubricDraftImageInput: document.getElementById('rubric-draft-image-input'),
+  rubricDraftImageName: document.getElementById('rubric-draft-image-name'),
+  rubricDraftBtn: document.getElementById('rubric-draft-btn'),
+  rubricFileInput: document.getElementById('rubric-file-input'),
+  rubricAddProblemBtn: document.getElementById('rubric-add-problem-btn'),
+  rubricDownloadBtn: document.getElementById('rubric-download-btn'),
+  rubricFileName: document.getElementById('rubric-file-name'),
+  rubricRawToggleBtn: document.getElementById('rubric-raw-toggle-btn'),
+  rubricEmpty: document.getElementById('rubric-empty'),
+  rubricProblemsContainer: document.getElementById('rubric-problems-container'),
+  rubricRawWrap: document.getElementById('rubric-raw-wrap'),
+  rubricRawTextarea: document.getElementById('rubric-raw-textarea'),
+  rubricRawApplyBtn: document.getElementById('rubric-raw-apply-btn'),
+  rubricRegradeBtn: document.getElementById('rubric-regrade-btn'),
+  rubricClusterBtn: document.getElementById('rubric-cluster-btn'),
+  rubricStatusBanner: document.getElementById('rubric-status-banner'),
+  rubricStatusText: document.getElementById('rubric-status-text'),
+  rubricError: document.getElementById('rubric-error'),
 };
 
 
@@ -1263,6 +1305,7 @@ async function runSanitization() {
     const scale = EXPORT_DPI / 72;
 
     const csvRows = [];
+    const anonymizedPagesForOcr = [];
     const offscreen = document.createElement('canvas');
     const offCtx = offscreen.getContext('2d', { alpha: false });
 
@@ -1300,6 +1343,16 @@ async function runSanitization() {
       stampIdBadge(offCtx, offscreen.width, offscreen.height, pageId);
 
       const jpegBytes = await canvasToJpegBytes(offscreen, EXPORT_JPEG_QUALITY);
+      anonymizedPagesForOcr.push({
+        page_id: pageId,
+        submission_id: submissionId,
+        page_offset: pageOffset + 1,
+        chunk_index: chunkIndex + 1,
+        jpegBlob: new Blob([jpegBytes], { type: 'image/jpeg' }),
+        width_px: offscreen.width,
+        height_px: offscreen.height,
+        fileName: `${pageId}.jpg`,
+      });
       const embeddedJpeg = await outPdf.embedJpg(jpegBytes);
 
       const outPage = outPdf.addPage([widthPt, heightPt]);
@@ -1336,6 +1389,14 @@ async function runSanitization() {
     state.lastCsvUrl = URL.createObjectURL(state.lastCsvBlob);
     state.pdfDownloaded = false;
     state.csvDownloaded = false;
+
+    liveState.sanitizedPages = anonymizedPagesForOcr;
+    liveState.ocrPages = [];
+    showInlineError(els.ocrError, '');
+    els.ocrProgressWrap.classList.add('hidden');
+    els.ocrStatusBanner.classList.add('hidden');
+    els.ocrGoStep2Btn.classList.add('hidden');
+    updateLiveControls();
 
     els.pdfOutName.textContent = state.lastPdfName;
     els.csvOutName.textContent = state.lastCsvName;
@@ -2991,6 +3052,768 @@ function sendMergedFeedbackToTab2() {
   }
 }
 
+
+// =====================================================================
+// LIVE CLOUD RUN API WORKFLOW: /ocr-page, /regrade, /cluster, /generate-rubric
+// Privacy invariant: ONLY anonymized SUB-XXXX page images and rubric/OCR JSON
+// ever leave the browser. Student names and lookup_*.csv NEVER leave the browser.
+// =====================================================================
+
+const liveState = {
+  sanitizedPages: [], // Array<{ page_id, submission_id, page_offset, chunk_index, jpegBlob, width_px, height_px, fileName }>
+  ocrPages: [],       // Array of /ocr-page response objects
+  ocrRunning: false,
+  ocrAbortController: null,
+
+  rubric: null,       // Preserves extra backend fields on round-trip
+  rubricFileName: '',
+  rubricRawOpen: false,
+  rubricDraftImageFile: null,
+
+  isDraftingRubric: false,
+  isRegrading: false,
+  isClustering: false,
+};
+
+function getApiConfig() {
+  const baseUrl = trimTrailingSlash(els.apiBaseUrl.value);
+  els.apiBaseUrl.value = baseUrl;
+  const apiKey = els.apiAccessKey.value.trim();
+  return { baseUrl, apiKey };
+}
+
+function buildApiHeaders(includeJsonContentType = false) {
+  const { apiKey } = getApiConfig();
+  const headers = {};
+  if (apiKey) headers['X-Tally-Key'] = apiKey;
+  if (includeJsonContentType) headers['Content-Type'] = 'application/json';
+  return headers;
+}
+
+function formatApiError(err, status = 0, bodyText = '') {
+  if (err && err.name === 'AbortError') {
+    return 'Stopped by teacher before finishing.';
+  }
+  if (status === 401 || status === 403) {
+    return 'API key missing or rejected — check Advanced → API Settings.';
+  }
+  if (status >= 400) {
+    let detail = '';
+    try {
+      const parsed = JSON.parse(bodyText);
+      detail = parsed.detail || parsed.error || parsed.message || '';
+    } catch {
+      detail = bodyText.slice(0, 160);
+    }
+    return detail ? `Server returned HTTP ${status}: ${detail}` : `Server returned HTTP ${status}.`;
+  }
+  if (err instanceof TypeError) {
+    return 'Couldn’t reach the server — check your connection, API Base URL, and CORS settings in Advanced.';
+  }
+  return err?.message || 'Unexpected request error.';
+}
+
+function setOcrProgress(current, total, label) {
+  const pct = total > 0 ? Math.round((current / total) * 100) : 0;
+  els.ocrProgressLabel.textContent = label;
+  els.ocrProgressPercent.textContent = `${pct}%`;
+  els.ocrProgressTrack.setAttribute('aria-valuenow', String(pct));
+  els.ocrProgressFill.style.width = `${pct}%`;
+}
+
+function showStatusBanner(bannerEl, textEl, message, isWarn = false) {
+  if (!message) {
+    bannerEl.classList.add('hidden');
+    textEl.textContent = '';
+    bannerEl.classList.remove('is-warn');
+    return;
+  }
+  textEl.textContent = message;
+  bannerEl.classList.toggle('is-warn', Boolean(isWarn));
+  bannerEl.classList.remove('hidden');
+}
+
+function updateLiveControls() {
+  const hasSanitized = liveState.sanitizedPages.length > 0;
+  const hasOcr = liveState.ocrPages.length > 0;
+  const hasRubric = Boolean(liveState.rubric && Array.isArray(liveState.rubric.problems) && liveState.rubric.problems.length > 0);
+  const busy = liveState.isDraftingRubric || liveState.isRegrading || liveState.isClustering;
+
+  els.ocrRunBtn.disabled = !hasSanitized || liveState.ocrRunning;
+  els.ocrRunBtn.textContent = liveState.ocrRunning ? 'Reading…' : hasOcr ? 'Re-read Pages with Tally' : 'Read Pages with Tally';
+  els.ocrCancelBtn.classList.toggle('hidden', !liveState.ocrRunning);
+
+  els.ocrDownloadBtn.disabled = !hasOcr;
+  els.rcOcrChip.textContent = hasOcr
+    ? `${liveState.ocrPages.length} OCR page${liveState.ocrPages.length === 1 ? '' : 's'} ready`
+    : 'No OCR pages loaded';
+  els.rcOcrChip.classList.toggle('is-ready', hasOcr);
+
+  els.rubricDownloadBtn.disabled = !hasRubric;
+  els.rubricDraftBtn.disabled = busy;
+  els.rubricDraftBtn.textContent = liveState.isDraftingRubric ? 'Drafting…' : 'Draft Rubric with Tally';
+  els.rubricRegradeBtn.disabled = !hasOcr || !hasRubric || busy;
+  els.rubricRegradeBtn.textContent = liveState.isRegrading ? 'Regrading…' : 'Regrade (Instant, Zero AI)';
+  els.rubricClusterBtn.disabled = !hasOcr || !hasRubric || busy;
+  els.rubricClusterBtn.textContent = liveState.isClustering ? 'Grouping…' : 'Group Open-Ended Responses';
+
+  if (hasRubric) {
+    const count = liveState.rubric.problems.length;
+    els.rubricStatusPill.textContent = `${count} problem${count === 1 ? '' : 's'}`;
+    els.rubricStatusPill.classList.remove('hidden', 'is-error');
+    els.rubricStatusPill.classList.add('is-ok');
+  } else {
+    els.rubricStatusPill.classList.add('hidden');
+  }
+}
+
+async function runLiveOcr() {
+  if (liveState.ocrRunning || liveState.sanitizedPages.length === 0) return;
+
+  const { baseUrl } = getApiConfig();
+  if (!baseUrl) {
+    showInlineError(els.ocrError, 'Enter your API Base URL in Advanced → API Settings first.');
+    tallySet('eye-roll', 'Add your API Base URL under Advanced first.');
+    return;
+  }
+
+  try {
+    localStorage.setItem(API_URL_STORAGE_KEY, baseUrl);
+  } catch {
+    // Ignore storage errors
+  }
+
+  liveState.ocrRunning = true;
+  liveState.ocrAbortController = new AbortController();
+  liveState.ocrPages = [];
+  showInlineError(els.ocrError, '');
+  showStatusBanner(els.ocrStatusBanner, els.ocrStatusText, '');
+  els.ocrGoStep2Btn.classList.add('hidden');
+  els.ocrProgressWrap.classList.remove('hidden');
+  updateLiveControls();
+
+  const total = liveState.sanitizedPages.length;
+  let reviewFlagCount = 0;
+
+  try {
+    for (let i = 0; i < total; i += 1) {
+      const p = liveState.sanitizedPages[i];
+      setOcrProgress(i, total, `Reading page ${i + 1} of ${total} (${p.page_id})…`);
+      tallySet(i % 2 === 0 ? 'focused' : 'thinking', `Reading page ${i + 1} of ${total}…`);
+
+      const form = new FormData();
+      form.append('file', p.jpegBlob, p.fileName);
+      form.append('page_id', p.page_id);
+      form.append('submission_id', p.submission_id);
+      form.append('page_offset', String(p.page_offset));
+      form.append('width_px', String(p.width_px));
+      form.append('height_px', String(p.height_px));
+
+      let resp;
+      try {
+        resp = await fetch(`${baseUrl}/ocr-page`, {
+          method: 'POST',
+          headers: buildApiHeaders(false),
+          body: form,
+          signal: liveState.ocrAbortController.signal,
+        });
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+        throw new Error(formatApiError(err));
+      }
+
+      const bodyText = await resp.text();
+      if (!resp.ok) {
+        throw new Error(formatApiError(null, resp.status, bodyText));
+      }
+
+      let data;
+      try {
+        data = JSON.parse(bodyText);
+      } catch {
+        throw new Error(`Invalid JSON returned for ${p.page_id}.`);
+      }
+
+      const normalizedPage = {
+        ...data,
+        page_id: data.page_id ?? p.page_id,
+        submission_id: data.submission_id ?? p.submission_id,
+        rendered_width_px: data.rendered_width_px ?? p.width_px,
+        rendered_height_px: data.rendered_height_px ?? p.height_px,
+      };
+      liveState.ocrPages.push(normalizedPage);
+
+      const conf = Number(normalizedPage.ocr_confidence ?? normalizedPage.confidence ?? NaN);
+      const flagged =
+        Boolean(normalizedPage.needs_transcription_review) ||
+        Boolean(normalizedPage.needs_human_review) ||
+        (Number.isFinite(conf) && conf < 0.75);
+      if (flagged) reviewFlagCount += 1;
+    }
+
+    setOcrProgress(total, total, `Finished reading ${total} page${total === 1 ? '' : 's'}.`);
+    els.ocrGoStep2Btn.classList.remove('hidden');
+
+    if (reviewFlagCount > 0) {
+      showStatusBanner(
+        els.ocrStatusBanner,
+        els.ocrStatusText,
+        `Read ${total} page${total === 1 ? '' : 's'}. ${reviewFlagCount} page${reviewFlagCount === 1 ? '' : 's'} flagged for double-checking handwriting.`,
+        true,
+      );
+      tallySet('confused', `Done! ${reviewFlagCount} page${reviewFlagCount === 1 ? '' : 's'} could use a quick handwriting check.`);
+    } else {
+      showStatusBanner(
+        els.ocrStatusBanner,
+        els.ocrStatusText,
+        `Read ${total} page${total === 1 ? '' : 's'} cleanly! Head to Step 2 to regrade or group responses.`,
+        false,
+      );
+      tallySet('happy', `Read all ${total} pages cleanly! Ready for Step 2.`);
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      showStatusBanner(
+        els.ocrStatusBanner,
+        els.ocrStatusText,
+        `Stopped after reading ${liveState.ocrPages.length} of ${total} page${total === 1 ? '' : 's'}.`,
+        true,
+      );
+      tallySet('idle', 'Stopped OCR. You can restart whenever you’re ready.');
+    } else {
+      showInlineError(els.ocrError, err.message);
+      tallySet('oops', 'Ran into an issue reading those pages — see details below.');
+    }
+  } finally {
+    liveState.ocrRunning = false;
+    liveState.ocrAbortController = null;
+    updateLiveControls();
+  }
+}
+
+function cancelLiveOcr() {
+  if (liveState.ocrAbortController) {
+    liveState.ocrAbortController.abort();
+  }
+}
+
+function downloadOcrJson() {
+  if (liveState.ocrPages.length === 0) return;
+  const payload = {
+    schema_version: '1.0',
+    exported_at: new Date().toISOString(),
+    page_count: liveState.ocrPages.length,
+    ocr_pages: liveState.ocrPages,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  triggerDownload(url, `ocr_pages_${state.fileStem || 'tally'}.json`);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function importOcrJsonFile(file) {
+  if (!file) return;
+  showInlineError(els.rubricError, '');
+  try {
+    const raw = JSON.parse(await file.text());
+    const pages = Array.isArray(raw)
+      ? raw
+      : Array.isArray(raw?.ocr_pages)
+        ? raw.ocr_pages
+        : Array.isArray(raw?.pages)
+          ? raw.pages
+          : null;
+    if (!pages || pages.length === 0) {
+      throw new Error('Could not find an ocr_pages array in that JSON file.');
+    }
+    liveState.ocrPages = pages;
+    showStatusBanner(
+      els.rubricStatusBanner,
+      els.rubricStatusText,
+      `Loaded ${pages.length} OCR page${pages.length === 1 ? '' : 's'} from ${file.name}.`,
+      false,
+    );
+    updateLiveControls();
+    tallySet('happy', `Loaded ${pages.length} OCR pages — ready to regrade or cluster.`);
+  } catch (err) {
+    showInlineError(els.rubricError, `Could not load OCR JSON: ${err.message}`);
+    tallySet('oops', 'That OCR JSON didn’t look quite right.');
+  }
+}
+
+function normalizeRubricProblem(raw, idx) {
+  const obj = raw && typeof raw === 'object' ? { ...raw } : {};
+  const problemId = String(obj.problem_id ?? obj.id ?? idx + 1);
+  const modeRaw = String(obj.grading_mode ?? obj.mode ?? 'cas').toLowerCase();
+  const gradingMode = modeRaw === 'manual_review' || modeRaw === 'manual' ? 'manual_review' : 'cas';
+  return {
+    ...obj,
+    problem_id: problemId,
+    label: String(obj.label ?? `Problem ${problemId}`),
+    prompt: String(obj.prompt ?? obj.question ?? ''),
+    expected_answer: String(obj.expected_answer ?? obj.answer ?? ''),
+    points: obj.points ?? obj.max_points ?? 1,
+    numeric_tolerance: obj.numeric_tolerance ?? obj.tolerance ?? 0.01,
+    unit_penalty_ratio: obj.unit_penalty_ratio ?? 0.25,
+    grading_mode: gradingMode,
+  };
+}
+
+function normalizeRubricData(raw) {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Rubric JSON must be an object or array of problems.');
+  }
+  if (Array.isArray(raw)) {
+    return { problems: raw.map((p, idx) => normalizeRubricProblem(p, idx)) };
+  }
+  if (Array.isArray(raw.problems)) {
+    return {
+      ...raw,
+      problems: raw.problems.map((p, idx) => normalizeRubricProblem(p, idx)),
+    };
+  }
+  if (raw.problems && typeof raw.problems === 'object') {
+    const entries = Object.entries(raw.problems).map(([k, v], idx) =>
+      normalizeRubricProblem({ problem_id: k, ...(v && typeof v === 'object' ? v : {}) }, idx),
+    );
+    return { ...raw, problems: entries };
+  }
+  if (raw.rubric && typeof raw.rubric === 'object') {
+    return normalizeRubricData(raw.rubric);
+  }
+  throw new Error('Rubric JSON must include a "problems" list.');
+}
+
+function syncRawRubricTextarea() {
+  if (!els.rubricRawTextarea) return;
+  els.rubricRawTextarea.value = liveState.rubric
+    ? JSON.stringify(liveState.rubric, null, 2)
+    : '';
+}
+
+function renderRubricEditor() {
+  const problems = liveState.rubric?.problems ?? [];
+  els.rubricProblemsContainer.innerHTML = '';
+
+  if (problems.length === 0) {
+    els.rubricEmpty.classList.remove('hidden');
+    els.rubricFileName.textContent = liveState.rubricFileName || 'No rubric loaded';
+    syncRawRubricTextarea();
+    updateLiveControls();
+    return;
+  }
+
+  els.rubricEmpty.classList.add('hidden');
+  els.rubricFileName.textContent = liveState.rubricFileName || 'Unsaved rubric edits';
+
+  problems.forEach((prob, idx) => {
+    const card = document.createElement('div');
+    card.className = 'rubric-problem-item';
+
+    const head = document.createElement('div');
+    head.className = 'rubric-problem-head';
+    const title = document.createElement('span');
+    title.className = 'rubric-problem-title';
+    title.textContent = `${prob.label || `Problem ${prob.problem_id}`} (${prob.points} pt${Number(prob.points) === 1 ? '' : 's'})`;
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-ghost btn-sm';
+    removeBtn.textContent = 'Remove';
+    removeBtn.addEventListener('click', () => {
+      liveState.rubric.problems.splice(idx, 1);
+      renderRubricEditor();
+    });
+    head.appendChild(title);
+    head.appendChild(removeBtn);
+
+    const grid = document.createElement('div');
+    grid.className = 'rubric-problem-grid';
+
+    const makeField = (labelText, inputEl, extraClass = '') => {
+      const wrap = document.createElement('div');
+      wrap.className = extraClass ? `rubric-field ${extraClass}` : 'rubric-field';
+      const lbl = document.createElement('label');
+      lbl.textContent = labelText;
+      wrap.appendChild(lbl);
+      wrap.appendChild(inputEl);
+      return wrap;
+    };
+
+    const idInput = document.createElement('input');
+    idInput.type = 'text';
+    idInput.value = prob.problem_id;
+    idInput.addEventListener('input', () => {
+      prob.problem_id = idInput.value.trim();
+      syncRawRubricTextarea();
+    });
+
+    const ptsInput = document.createElement('input');
+    ptsInput.type = 'number';
+    ptsInput.step = '0.5';
+    ptsInput.min = '0';
+    ptsInput.value = String(prob.points ?? 1);
+    ptsInput.addEventListener('input', () => {
+      const n = Number(ptsInput.value);
+      prob.points = Number.isFinite(n) ? n : 0;
+      title.textContent = `${prob.label || `Problem ${prob.problem_id}`} (${prob.points} pt${prob.points === 1 ? '' : 's'})`;
+      syncRawRubricTextarea();
+    });
+
+    const modeSelect = document.createElement('select');
+    const optCas = document.createElement('option');
+    optCas.value = 'cas';
+    optCas.textContent = 'Auto math check (cas)';
+    const optManual = document.createElement('option');
+    optManual.value = 'manual_review';
+    optManual.textContent = 'Teacher review (manual_review)';
+    modeSelect.appendChild(optCas);
+    modeSelect.appendChild(optManual);
+    modeSelect.value = prob.grading_mode === 'manual_review' ? 'manual_review' : 'cas';
+    modeSelect.addEventListener('change', () => {
+      prob.grading_mode = modeSelect.value;
+      syncRawRubricTextarea();
+    });
+
+    const tolInput = document.createElement('input');
+    tolInput.type = 'number';
+    tolInput.step = '0.001';
+    tolInput.min = '0';
+    tolInput.value = String(prob.numeric_tolerance ?? 0.01);
+    tolInput.addEventListener('input', () => {
+      const n = Number(tolInput.value);
+      prob.numeric_tolerance = Number.isFinite(n) ? n : 0;
+      syncRawRubricTextarea();
+    });
+
+    const unitInput = document.createElement('input');
+    unitInput.type = 'number';
+    unitInput.step = '0.05';
+    unitInput.min = '0';
+    unitInput.max = '1';
+    unitInput.value = String(prob.unit_penalty_ratio ?? 0.25);
+    unitInput.addEventListener('input', () => {
+      const n = Number(unitInput.value);
+      prob.unit_penalty_ratio = Number.isFinite(n) ? n : 0;
+      syncRawRubricTextarea();
+    });
+
+    const ansInput = document.createElement('input');
+    ansInput.type = 'text';
+    ansInput.placeholder = 'e.g. $5x - 4$ or 12 m';
+    ansInput.value = prob.expected_answer ?? '';
+    const ansPreview = document.createElement('div');
+    ansPreview.className = 'rubric-math-preview';
+    ansPreview.textContent = prob.expected_answer || '—';
+    renderMathIn(ansPreview);
+    ansInput.addEventListener('input', () => {
+      prob.expected_answer = ansInput.value;
+      ansPreview.textContent = ansInput.value || '—';
+      renderMathIn(ansPreview);
+      syncRawRubricTextarea();
+    });
+
+    const promptInput = document.createElement('input');
+    promptInput.type = 'text';
+    promptInput.placeholder = 'Optional question prompt (supports $LaTeX$)';
+    promptInput.value = prob.prompt ?? '';
+    promptInput.addEventListener('input', () => {
+      prob.prompt = promptInput.value;
+      syncRawRubricTextarea();
+    });
+
+    grid.appendChild(makeField('Problem ID', idInput));
+    grid.appendChild(makeField('Points', ptsInput));
+    grid.appendChild(makeField('Grading mode', modeSelect, 'rubric-problem-wide'));
+    grid.appendChild(makeField('Numeric tolerance', tolInput));
+    grid.appendChild(makeField('Unit penalty ratio', unitInput));
+    grid.appendChild(makeField('Expected answer', ansInput, 'rubric-problem-wide'));
+
+    const ansPreviewWrap = document.createElement('div');
+    ansPreviewWrap.className = 'rubric-field rubric-problem-full';
+    const previewLbl = document.createElement('label');
+    previewLbl.textContent = 'Target math preview';
+    ansPreviewWrap.appendChild(previewLbl);
+    ansPreviewWrap.appendChild(ansPreview);
+    grid.appendChild(ansPreviewWrap);
+
+    grid.appendChild(makeField('Prompt / question note', promptInput, 'rubric-problem-full'));
+
+    card.appendChild(head);
+    card.appendChild(grid);
+    els.rubricProblemsContainer.appendChild(card);
+  });
+
+  syncRawRubricTextarea();
+  updateLiveControls();
+}
+
+function addBlankRubricProblem() {
+  if (!liveState.rubric) {
+    liveState.rubric = { problems: [] };
+  }
+  const nextNum = liveState.rubric.problems.length + 1;
+  liveState.rubric.problems.push(
+    normalizeRubricProblem(
+      {
+        problem_id: String(nextNum),
+        label: `Problem ${nextNum}`,
+        prompt: '',
+        expected_answer: '',
+        points: 1,
+        numeric_tolerance: 0.01,
+        unit_penalty_ratio: 0.25,
+        grading_mode: 'cas',
+      },
+      nextNum - 1,
+    ),
+  );
+  liveState.rubricFileName = liveState.rubricFileName || 'rubric.json';
+  renderRubricEditor();
+}
+
+async function loadRubricFile(file) {
+  if (!file) return;
+  showInlineError(els.rubricError, '');
+  try {
+    const raw = JSON.parse(await file.text());
+    liveState.rubric = normalizeRubricData(raw);
+    liveState.rubricFileName = file.name;
+    renderRubricEditor();
+    showStatusBanner(
+      els.rubricStatusBanner,
+      els.rubricStatusText,
+      `Loaded ${liveState.rubric.problems.length} problem${liveState.rubric.problems.length === 1 ? '' : 's'} from ${file.name}.`,
+      false,
+    );
+    tallySet('happy', 'Rubric loaded! Ready to regrade or group responses.');
+  } catch (err) {
+    showInlineError(els.rubricError, `Could not load rubric JSON: ${err.message}`);
+    tallySet('oops', 'Couldn’t read that rubric file — check the JSON format.');
+  }
+}
+
+function downloadRubricJson() {
+  if (!liveState.rubric) return;
+  const blob = new Blob([JSON.stringify(liveState.rubric, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  triggerDownload(url, liveState.rubricFileName || 'rubric.json');
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function applyRawRubricJson() {
+  showInlineError(els.rubricError, '');
+  try {
+    const parsed = JSON.parse(els.rubricRawTextarea.value);
+    liveState.rubric = normalizeRubricData(parsed);
+    renderRubricEditor();
+    showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Applied raw JSON rubric edits.', false);
+    tallySet('happy', 'Rubric JSON updated!');
+  } catch (err) {
+    showInlineError(els.rubricError, `Invalid rubric JSON: ${err.message}`);
+    tallySet('oops', 'That JSON has a syntax error — fix it and click Apply again.');
+  }
+}
+
+async function runDraftRubric() {
+  if (liveState.isDraftingRubric) return;
+  const { baseUrl } = getApiConfig();
+  if (!baseUrl) {
+    showInlineError(els.rubricError, 'Enter your API Base URL in Advanced → API Settings first.');
+    tallySet('eye-roll', 'Add your API Base URL under Advanced first.');
+    return;
+  }
+
+  const promptText = els.rubricDraftPrompt.value.trim();
+  const imageFile = liveState.rubricDraftImageFile;
+  if (!promptText && !imageFile) {
+    showInlineError(els.rubricError, 'Enter worksheet notes or attach a problem image before drafting a rubric.');
+    tallySet('eye-roll', 'Give me a question prompt or image first!');
+    return;
+  }
+
+  liveState.isDraftingRubric = true;
+  showInlineError(els.rubricError, '');
+  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, '');
+  updateLiveControls();
+  tallySet('thinking', 'Drafting your rubric…');
+
+  try {
+    let resp;
+    if (imageFile) {
+      const form = new FormData();
+      if (promptText) form.append('prompt', promptText);
+      form.append('file', imageFile, imageFile.name);
+      resp = await fetch(`${baseUrl}/generate-rubric`, {
+        method: 'POST',
+        headers: buildApiHeaders(false),
+        body: form,
+      });
+    } else {
+      resp = await fetch(`${baseUrl}/generate-rubric`, {
+        method: 'POST',
+        headers: buildApiHeaders(true),
+        body: JSON.stringify({ prompt: promptText }),
+      });
+    }
+
+    const bodyText = await resp.text();
+    if (!resp.ok) {
+      throw new Error(formatApiError(null, resp.status, bodyText));
+    }
+    const parsed = JSON.parse(bodyText);
+    liveState.rubric = normalizeRubricData(parsed);
+    liveState.rubricFileName = 'rubric_draft.json';
+    renderRubricEditor();
+    showStatusBanner(
+      els.rubricStatusBanner,
+      els.rubricStatusText,
+      `Drafted ${liveState.rubric.problems.length} problem${liveState.rubric.problems.length === 1 ? '' : 's'}. Review points and expected answers before regrading.`,
+      false,
+    );
+    tallySet('impressed', 'Rubric drafted! Double-check the expected answers.');
+  } catch (err) {
+    showInlineError(els.rubricError, formatApiError(err));
+    tallySet('oops', 'Couldn’t draft that rubric — see details below.');
+  } finally {
+    liveState.isDraftingRubric = false;
+    updateLiveControls();
+  }
+}
+
+async function runRegrade() {
+  if (liveState.isRegrading) return;
+  const { baseUrl } = getApiConfig();
+  if (!baseUrl) {
+    showInlineError(els.rubricError, 'Enter your API Base URL in Advanced → API Settings first.');
+    tallySet('eye-roll', 'Add your API Base URL under Advanced first.');
+    return;
+  }
+  if (liveState.ocrPages.length === 0 || !liveState.rubric) {
+    showInlineError(els.rubricError, 'Read pages in Step 1 (or load OCR JSON) and load a rubric first.');
+    tallySet('eye-roll', 'I need OCR pages and a rubric before regrading.');
+    return;
+  }
+
+  liveState.isRegrading = true;
+  showInlineError(els.rubricError, '');
+  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, '');
+  updateLiveControls();
+  tallySet('focused', 'Regrading with your rubric (zero AI)…');
+
+  try {
+    const resp = await fetch(`${baseUrl}/regrade`, {
+      method: 'POST',
+      headers: buildApiHeaders(true),
+      body: JSON.stringify({
+        ocr_pages: liveState.ocrPages,
+        rubric: liveState.rubric,
+      }),
+    });
+    const bodyText = await resp.text();
+    if (!resp.ok) {
+      throw new Error(formatApiError(null, resp.status, bodyText));
+    }
+    const data = JSON.parse(bodyText);
+    const updatedFeedback = data.feedback && typeof data.feedback === 'object' ? data.feedback : data;
+
+    rcState.feedbackData = updatedFeedback;
+    rcState.feedbackFileName = 'feedback_regraded.json';
+    els.rcFbName.textContent = rcState.feedbackFileName;
+
+    // Also update Step 3 preview state in memory if ready
+    fbState.feedbackData = updatedFeedback;
+    fbState.feedbackFileName = rcState.feedbackFileName;
+    els.fbJsonName.textContent = rcState.feedbackFileName;
+    rebuildFeedbackMatches();
+
+    updateRcButtons();
+    updateRcProgressUI();
+    renderRcProblemPills();
+    renderRcClusters();
+
+    const pageCount = Array.isArray(updatedFeedback.pages) ? updatedFeedback.pages.length : liveState.ocrPages.length;
+    showStatusBanner(
+      els.rubricStatusBanner,
+      els.rubricStatusText,
+      `Regraded ${pageCount} page${pageCount === 1 ? '' : 's'} instantly with zero AI calls.`,
+      false,
+    );
+    tallySet('impressed', 'Instant regrade done! Scores and badges updated.');
+  } catch (err) {
+    showInlineError(els.rubricError, formatApiError(err));
+    tallySet('oops', 'Regrade failed — check the message below.');
+  } finally {
+    liveState.isRegrading = false;
+    updateLiveControls();
+  }
+}
+
+async function runCluster() {
+  if (liveState.isClustering) return;
+  const { baseUrl } = getApiConfig();
+  if (!baseUrl) {
+    showInlineError(els.rubricError, 'Enter your API Base URL in Advanced → API Settings first.');
+    tallySet('eye-roll', 'Add your API Base URL under Advanced first.');
+    return;
+  }
+  if (liveState.ocrPages.length === 0 || !liveState.rubric) {
+    showInlineError(els.rubricError, 'Read pages in Step 1 (or load OCR JSON) and load a rubric first.');
+    tallySet('eye-roll', 'I need OCR pages and a rubric before grouping responses.');
+    return;
+  }
+
+  liveState.isClustering = true;
+  showInlineError(els.rubricError, '');
+  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, '');
+  updateLiveControls();
+  tallySet('thinking', 'Grouping similar open-ended responses…');
+
+  try {
+    const resp = await fetch(`${baseUrl}/cluster`, {
+      method: 'POST',
+      headers: buildApiHeaders(true),
+      body: JSON.stringify({
+        ocr_pages: liveState.ocrPages,
+        rubric: liveState.rubric,
+      }),
+    });
+    const bodyText = await resp.text();
+    if (!resp.ok) {
+      throw new Error(formatApiError(null, resp.status, bodyText));
+    }
+    const data = JSON.parse(bodyText);
+    const clustersPayload = data.review_clusters && typeof data.review_clusters === 'object' ? data.review_clusters : data;
+
+    rcState.clustersRaw = clustersPayload;
+    rcState.clustersFileName = 'review_clusters_live.json';
+    els.rcClustersName.textContent = rcState.clustersFileName;
+    rcState.problemsMap = parseReviewClustersJson(clustersPayload);
+    const firstKey = rcState.problemsMap.keys().next().value ?? null;
+    rcState.activeProblemKey = firstKey;
+    rcState.activeClusterIndex = 0;
+
+    updateRcButtons();
+    updateRcProgressUI();
+    renderRcProblemPills();
+    renderRcClusters();
+
+    const pCount = rcState.problemsMap.size;
+    showStatusBanner(
+      els.rubricStatusBanner,
+      els.rubricStatusText,
+      `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'}. Score each group below!`,
+      false,
+    );
+    tallySet('happy', 'Answer groups are ready! Use J/K and 0–5 to fly through them.');
+  } catch (err) {
+    showInlineError(els.rubricError, formatApiError(err));
+    tallySet('oops', 'Clustering hit a snag — see details below.');
+  } finally {
+    liveState.isClustering = false;
+    updateLiveControls();
+  }
+}
+
 function bindEvents() {
   // Advanced Drawer (API settings, Show Tally, state export/load)
   els.advancedToggle.addEventListener('click', () => {
@@ -3182,6 +4005,44 @@ function bindEvents() {
   els.rcDownloadFbBtn.addEventListener('click', downloadMergedFeedback);
   els.rcSendToFbBtn.addEventListener('click', sendMergedFeedbackToTab2);
 
+  // Live OCR & Advanced OCR JSON listeners
+  els.ocrRunBtn.addEventListener('click', runLiveOcr);
+  els.ocrCancelBtn.addEventListener('click', cancelLiveOcr);
+  els.ocrGoStep2Btn.addEventListener('click', () => switchTab('review'));
+  els.ocrDownloadBtn.addEventListener('click', downloadOcrJson);
+  els.ocrImportInput.addEventListener('change', () => {
+    importOcrJsonFile(els.ocrImportInput.files?.[0] ?? null);
+    els.ocrImportInput.value = '';
+  });
+
+  // Step 2 Rubric Editor & Live API listeners
+  els.rubricToggleBtn.addEventListener('click', () => {
+    const isHidden = els.rubricBody.classList.toggle('hidden');
+    els.rubricToggleBtn.textContent = isHidden ? 'Show Editor' : 'Hide Editor';
+    els.rubricToggleBtn.setAttribute('aria-expanded', String(!isHidden));
+  });
+  els.rubricDraftImageInput.addEventListener('change', () => {
+    const f = els.rubricDraftImageInput.files?.[0] ?? null;
+    liveState.rubricDraftImageFile = f;
+    els.rubricDraftImageName.textContent = f ? f.name : 'No image attached';
+  });
+  els.rubricDraftBtn.addEventListener('click', runDraftRubric);
+  els.rubricFileInput.addEventListener('change', () => {
+    loadRubricFile(els.rubricFileInput.files?.[0] ?? null);
+    els.rubricFileInput.value = '';
+  });
+  els.rubricAddProblemBtn.addEventListener('click', addBlankRubricProblem);
+  els.rubricDownloadBtn.addEventListener('click', downloadRubricJson);
+  els.rubricRawToggleBtn.addEventListener('click', () => {
+    liveState.rubricRawOpen = !liveState.rubricRawOpen;
+    els.rubricRawWrap.classList.toggle('hidden', !liveState.rubricRawOpen);
+    els.rubricRawToggleBtn.setAttribute('aria-expanded', String(liveState.rubricRawOpen));
+    if (liveState.rubricRawOpen) syncRawRubricTextarea();
+  });
+  els.rubricRawApplyBtn.addEventListener('click', applyRawRubricJson);
+  els.rubricRegradeBtn.addEventListener('click', runRegrade);
+  els.rubricClusterBtn.addEventListener('click', runCluster);
+
   // Step 2 keyboard-first review shortcuts (J/K or arrows, 0-5 score, Enter next)
   document.addEventListener('keydown', (event) => {
     if (state.activeTab !== 'review') return;
@@ -3242,4 +4103,6 @@ if (window.TallyCompanion && els.tallyMount) {
 bindEvents();
 updateBadgePreview();
 updateRcButtons();
+updateLiveControls();
+renderRubricEditor();
 initLibraries();

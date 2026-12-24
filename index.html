@@ -28,7 +28,7 @@
       </div>
     </div>
 
-    <!-- Collapsible Advanced Drawer (API settings, state export/load, Show Tally toggle) -->
+    <!-- Collapsible Advanced Drawer (API settings, OCR JSON, state export/load, Show Tally toggle) -->
     <section id="advanced-drawer" class="advanced-drawer hidden" aria-label="Advanced settings">
       <div class="container advanced-inner">
         <div class="advanced-grid">
@@ -58,10 +58,17 @@
               <input id="tally-visible-toggle" type="checkbox" checked />
               <span>Show Tally assistant</span>
             </label>
-            <span class="privacy-chip"><span class="dot" aria-hidden="true"></span> Runs 100% locally · Zero uploads</span>
+            <span class="privacy-chip"><span class="dot" aria-hidden="true"></span> Student names stay local</span>
           </div>
 
           <div class="advanced-state-btns">
+            <button id="ocr-download-btn" class="btn btn-secondary btn-sm" type="button" disabled>
+              Download OCR JSON
+            </button>
+            <label class="btn btn-ghost btn-sm rc-import-label" for="ocr-import-input">
+              Load OCR JSON
+              <input id="ocr-import-input" type="file" accept="application/json,.json" />
+            </label>
             <button id="rc-export-state-btn" class="btn btn-secondary btn-sm" type="button" disabled>
               Export Review State (.json)
             </button>
@@ -236,7 +243,43 @@
           </div>
 
           <div id="both-downloaded-note" class="both-done-note hidden">
-            <span aria-hidden="true">✓</span> Both files downloaded! Ready to review when grading finishes.
+            <span aria-hidden="true">✓</span> Both files downloaded! Keep your lookup CSV safe for Step 3.
+          </div>
+
+          <!-- Live per-page OCR panel (sends ONLY anonymized SUB-XXXX pages) -->
+          <div class="live-ocr-panel">
+            <div class="live-ocr-head">
+              <div>
+                <strong>Optional: Read anonymized pages right now</strong>
+                <p class="hint">Sends one anonymized <code>SUB-XXXX</code> page image at a time to your configured API. Your <code>lookup_*.csv</code> and student names never leave your browser.</p>
+              </div>
+              <div class="live-ocr-actions">
+                <button id="ocr-run-btn" class="btn btn-primary" type="button" disabled>
+                  Read Pages with Tally
+                </button>
+                <button id="ocr-cancel-btn" class="btn btn-ghost hidden" type="button">
+                  Stop
+                </button>
+                <button id="ocr-go-step2-btn" class="btn btn-secondary hidden" type="button">
+                  Go to Step 2: Review &amp; Score →
+                </button>
+              </div>
+            </div>
+
+            <div id="ocr-progress-wrap" class="progress-wrap hidden" aria-live="polite">
+              <div class="progress-meta">
+                <span id="ocr-progress-label">Waiting to start…</span>
+                <span id="ocr-progress-percent">0%</span>
+              </div>
+              <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="ocr-progress-track">
+                <div id="ocr-progress-fill" class="progress-fill"></div>
+              </div>
+            </div>
+
+            <div id="ocr-status-banner" class="ocr-status-banner hidden" role="status" aria-live="polite">
+              <span id="ocr-status-text"></span>
+            </div>
+            <p id="ocr-error" class="inline-error hidden" role="alert"></p>
           </div>
         </div>
 
@@ -248,10 +291,95 @@
     <!-- STEP 2: REVIEW & SCORE                                        -->
     <!-- ============================================================ -->
     <div id="panel-review" class="hidden" role="tabpanel" aria-labelledby="step-btn-2">
+      <!-- Live Rubric Editor + Instant Regrade / Clustering -->
+      <section class="card rubric-card">
+        <div class="card-head-split">
+          <div>
+            <h2>Rubric &amp; live grading tools</h2>
+            <p class="hint-lg">Edit problem points or expected answers, then regrade instantly or group open-ended responses.</p>
+          </div>
+          <div class="rubric-head-right">
+            <span id="rc-ocr-chip" class="ocr-memory-chip">No OCR pages loaded</span>
+            <span id="rubric-status-pill" class="api-status-pill hidden"></span>
+            <button id="rubric-toggle-btn" class="btn btn-ghost btn-sm" type="button" aria-expanded="true" aria-controls="rubric-body">
+              Hide Editor
+            </button>
+          </div>
+        </div>
+
+        <div id="rubric-body" class="rubric-body">
+          <!-- Optional AI Rubric Drafter -->
+          <div class="rubric-draft-box">
+            <label for="rubric-draft-prompt" class="rubric-draft-label">Draft a rubric with Tally <span class="optional">(optional)</span></label>
+            <textarea id="rubric-draft-prompt" rows="2" placeholder="Paste your worksheet questions or answer key notes (e.g., 'Problem 1: Simplify 3x + 2x - 4 (2 pts). Problem 2: Explain why...')"></textarea>
+            <div class="rubric-draft-bar">
+              <label class="btn btn-ghost btn-sm rc-import-label" for="rubric-draft-image-input">
+                Attach problem image (optional)
+                <input id="rubric-draft-image-input" type="file" accept="image/*" />
+              </label>
+              <span id="rubric-draft-image-name" class="muted">No image attached</span>
+              <button id="rubric-draft-btn" class="btn btn-secondary btn-sm" type="button">
+                Draft Rubric with Tally
+              </button>
+            </div>
+          </div>
+
+          <!-- Rubric toolbar -->
+          <div class="rubric-toolbar">
+            <div class="rubric-toolbar-left">
+              <label class="btn btn-secondary btn-sm rc-import-label" for="rubric-file-input">
+                Load rubric.json
+                <input id="rubric-file-input" type="file" accept="application/json,.json" />
+              </label>
+              <button id="rubric-add-problem-btn" class="btn btn-ghost btn-sm" type="button">+ Add Problem</button>
+              <button id="rubric-download-btn" class="btn btn-ghost btn-sm" type="button" disabled>Download rubric.json</button>
+            </div>
+            <div class="rubric-toolbar-right">
+              <span id="rubric-file-name" class="muted">No rubric loaded</span>
+              <button id="rubric-raw-toggle-btn" class="btn btn-ghost btn-sm" type="button" aria-expanded="false">
+                Raw JSON
+              </button>
+            </div>
+          </div>
+
+          <!-- Structured editor -->
+          <div id="rubric-empty" class="empty-state">
+            Load a <code>rubric.json</code> file, add a problem, or draft one above to edit points and run live grading.
+          </div>
+          <div id="rubric-problems-container" class="rubric-problems-container"></div>
+
+          <!-- Collapsible raw JSON editor -->
+          <div id="rubric-raw-wrap" class="rubric-raw-wrap hidden">
+            <label for="rubric-raw-textarea" class="rubric-draft-label">Raw Rubric JSON</label>
+            <textarea id="rubric-raw-textarea" rows="8" spellcheck="false" placeholder='{"problems": []}'></textarea>
+            <div class="rubric-raw-actions">
+              <button id="rubric-raw-apply-btn" class="btn btn-secondary btn-sm" type="button">Apply JSON</button>
+              <span class="hint">Editing raw JSON preserves any extra backend fields.</span>
+            </div>
+          </div>
+
+          <!-- Live Regrade / Cluster actions -->
+          <div class="action-row rubric-action-row">
+            <button id="rubric-regrade-btn" class="btn btn-primary" type="button" disabled>
+              Regrade (Instant, Zero AI)
+            </button>
+            <button id="rubric-cluster-btn" class="btn btn-secondary" type="button" disabled>
+              Group Open-Ended Responses
+            </button>
+          </div>
+
+          <div id="rubric-status-banner" class="ocr-status-banner hidden" role="status" aria-live="polite">
+            <span id="rubric-status-text"></span>
+          </div>
+          <p id="rubric-error" class="inline-error hidden" role="alert"></p>
+        </div>
+      </section>
+
+      <!-- Offline JSON fallback loader (preserved intact) -->
       <section class="card">
         <div class="card-head">
-          <h2>Load your grading files</h2>
-          <p class="hint-lg">Drop your <code>feedback.json</code> and <code>review_clusters.json</code> to score similar student answers in batches.</p>
+          <h2>Load saved grading files <span class="optional">(offline fallback)</span></h2>
+          <p class="hint-lg">Drop your <code>feedback.json</code> and <code>review_clusters.json</code> to score similar student answers offline.</p>
         </div>
         <div class="fb-inputs-grid rc-inputs-grid">
           <label id="rc-fb-drop" class="fb-dropzone" for="rc-fb-input">
@@ -272,7 +400,7 @@
         <div class="card-head-split">
           <div>
             <h2>Pick a problem</h2>
-            <p id="rc-progress-summary" class="hint-lg">Load answer groups above to see your grading queue.</p>
+            <p id="rc-progress-summary" class="hint-lg">Load answer groups or run clustering above to see your grading queue.</p>
           </div>
           <div class="kbd-hints" aria-label="Keyboard shortcuts">
             <kbd>J</kbd>/<kbd>K</kbd> move · <kbd>0</kbd>–<kbd>5</kbd> score · <kbd>Enter</kbd> next
@@ -286,7 +414,7 @@
         </div>
 
         <div id="rc-problem-empty" class="empty-state" style="margin-top: 12px;">
-          Your problem groups will appear here once <code>review_clusters.json</code> is loaded.
+          Your problem groups will appear here once <code>review_clusters.json</code> is loaded or generated.
         </div>
 
         <div id="rc-problem-pills" class="rc-problem-pills" style="margin-top: 12px;"></div>
@@ -447,7 +575,7 @@
   </main>
 
   <footer class="container site-footer">
-    <span>TALLY Privacy Bridge · Runs 100% in your browser · Zero telemetry</span>
+    <span>TALLY Privacy Bridge · Runs locally in your browser · Student names never leave your computer</span>
   </footer>
 
   <!-- Optional self-hosted KaTeX scripts (safe no-op if absent) -->
