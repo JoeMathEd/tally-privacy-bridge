@@ -13,16 +13,10 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- Full-width sticky Tally hero/message bar (stays visible while scrolling) -->
-  <div id="tally-sticky-bar" class="tally-sticky-bar" role="region" aria-label="Tally assistant">
-    <div class="container tally-sticky-inner">
-      <div id="tally-companion-mount" class="tally-slot tally-slot-hero" aria-label="Tally assistant"></div>
-    </div>
-  </div>
   <header class="site-header">
     <div class="container header-inner">
       <div class="brand">
-        <img src="./assets/tally/tally-privacy-icon.png" alt="TALLY Privacy Bridge" width="36" height="36" style="border-radius:8px;display:block;flex-shrink:0;">
+        <img src="./assets/tally/tally-privacy-icon.png" alt="TALLY Privacy Bridge" class="brand-hero-icon" width="150" height="150">
         <div>
           <h1 id="app-title">TALLY Privacy Bridge</h1>
           <p class="subtitle">Private, browser-only grading helper — student names never leave your computer</p>
@@ -116,6 +110,13 @@
     </nav>
   </header>
 
+  <!-- Full-width Tally hero/message bar: starts below header, promotes sticky-top after first interaction -->
+  <div id="tally-sticky-bar" class="tally-sticky-bar is-below-header" role="region" aria-label="Tally assistant">
+    <div class="container tally-sticky-inner">
+      <div id="tally-companion-mount" class="tally-slot tally-slot-hero" aria-label="Tally assistant"></div>
+    </div>
+  </div>
+
   <main class="container">
     <!-- Shown only when local vendor PDF libraries are missing -->
     <section id="missing-libs-banner" class="alert alert-error hidden" role="alert">
@@ -154,21 +155,21 @@
           <span id="presanitized-status" class="muted"></span>
         </div>
 
-        <div class="settings-grid" style="margin-top: 18px;">
-          <div class="field">
-            <label for="pages-per-submission">Pages per student</label>
-            <input id="pages-per-submission" type="number" min="1" max="50" step="1" value="1" />
-            <span class="hint">1 for single-page, 2 for front &amp; back</span>
+        <div class="blank-quiz-step1-box">
+          <div class="blank-quiz-step1-head">
+            <strong>Optional: Upload a blank quiz or assessment</strong>
+            <span class="optional">Recommended for cleaner rubrics</span>
           </div>
-          <div class="field">
-            <label for="id-prefix">ID label prefix <span class="optional">(optional)</span></label>
-            <input id="id-prefix" type="text" maxlength="16" value="SUB" placeholder="SUB" />
-            <span class="hint">Example stamp: <code id="badge-preview">SUB-0482-P1</code></span>
+          <p class="hint">Uploading a blank copy helps Tally generate a cleaner, more accurate rubric without student handwriting getting in the way.</p>
+          <div class="blank-quiz-step1-row">
+            <label class="btn btn-secondary btn-sm rc-import-label" for="step1-blank-quiz-input">
+              Upload blank quiz / key (PDF, image, .tex, or .docx)
+              <input id="step1-blank-quiz-input" type="file" accept="application/pdf,image/*,.tex,.docx" />
+            </label>
+            <span id="step1-blank-quiz-name" class="muted">No blank copy attached (Tally will use Student 1 if omitted)</span>
+            <button id="step1-blank-quiz-clear-btn" class="btn btn-ghost btn-sm hidden" type="button">Remove</button>
           </div>
         </div>
-
-        <div id="chunk-warning" class="alert alert-warn hidden" role="alert"></div>
-        <div id="chunk-summary" class="meta-line"></div>
       </section>
 
       <section class="card">
@@ -183,6 +184,21 @@
             <button id="next-chunk-btn" class="btn btn-ghost btn-sm" type="button" disabled>Next student &gt;</button>
           </div>
         </div>
+
+        <div class="settings-grid draw-boxes-settings">
+          <div class="field">
+            <label for="pages-per-submission">Pages per student</label>
+            <input id="pages-per-submission" type="number" min="1" max="50" step="1" value="1" />
+            <span class="hint">1 for single-page, 2 for front &amp; back</span>
+          </div>
+          <div class="field">
+            <label for="id-prefix">ID label prefix <span class="optional">(optional)</span></label>
+            <input id="id-prefix" type="text" maxlength="16" value="SUB" placeholder="SUB" />
+            <span class="hint">Example stamp: <code id="badge-preview">SUB-0482-P1</code></span>
+          </div>
+        </div>
+        <div id="chunk-warning" class="alert alert-warn hidden" role="alert"></div>
+        <div id="chunk-summary" class="meta-line"></div>
 
         <div class="toolbar">
           <div class="toolbar-left">
@@ -239,6 +255,7 @@
               <button id="ocr-go-step2-btn" class="btn btn-secondary btn-lg hidden" type="button">
                 Go to Step 2: Review &amp; Score →
               </button>
+              <p class="hero-cta-desc">Reads handwriting on anonymized pages, extracts problems, and drafts a starter rubric.</p>
             </div>
           </div>
 
@@ -290,6 +307,17 @@
               </div>
             </div>
 
+            <div id="sanitized-previews-panel" class="sanitized-previews-panel hidden">
+              <div class="sanitized-preview-col">
+                <div class="sanitized-preview-label">Sanitized PDF preview</div>
+                <div id="sanitized-thumbs-grid" class="sanitized-thumbs-grid"></div>
+              </div>
+              <div class="sanitized-preview-col">
+                <div class="sanitized-preview-label">Lookup CSV preview <span class="optional">(stays local)</span></div>
+                <div id="lookup-csv-preview-wrap" class="lookup-csv-preview-wrap"></div>
+              </div>
+            </div>
+
             <div id="both-downloaded-note" class="both-done-note hidden">
               <span aria-hidden="true">✓</span> Both local copies saved! Keep your lookup CSV safe for Step 3.
             </div>
@@ -309,7 +337,7 @@
         <div class="card-head-split">
           <div>
             <h2>Rubric &amp; live grading tools</h2>
-            <p class="hint-lg">Edit problem points or expected answers, then regrade instantly or group open-ended responses.</p>
+            <p class="hint-lg">Edit problem points or expected answers, then regrade or group open-ended responses.</p>
           </div>
           <div class="rubric-head-right">
             <span id="rc-ocr-chip" class="ocr-memory-chip">No OCR pages loaded</span>
@@ -382,7 +410,7 @@
             <summary class="rubric-secondary-summary">Individual step controls (Regrade / Cluster separately)</summary>
             <div class="action-row rubric-action-row">
               <button id="rubric-regrade-btn" class="btn btn-ghost btn-sm" type="button" disabled>
-                Regrade (Instant, Zero AI)
+                Regrade (Zero AI)
               </button>
               <button id="rubric-cluster-btn" class="btn btn-ghost btn-sm" type="button" disabled>
                 Group Open-Ended Responses
@@ -390,6 +418,15 @@
             </div>
           </details>
 
+          <div id="rubric-draft-progress-wrap" class="progress-wrap hidden" aria-live="polite">
+            <div class="progress-meta">
+              <span id="rubric-draft-progress-label">Drafting starter rubrics…</span>
+              <span id="rubric-draft-progress-percent">0%</span>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="rubric-draft-progress-track">
+              <div id="rubric-draft-progress-fill" class="progress-fill"></div>
+            </div>
+          </div>
           <div id="rubric-status-banner" class="ocr-status-banner hidden" role="status" aria-live="polite">
             <span id="rubric-status-text"></span>
           </div>
@@ -400,7 +437,7 @@
         <div class="grade-all-bar">
           <div>
             <strong>Ready to grade?</strong>
-            <p class="hint">Runs instant zero-AI grading, then automatically groups any open-ended responses for review.</p>
+            <p class="hint">Runs zero-AI grading, then automatically groups any open-ended responses for review.</p>
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
             <button id="rc-run-cluster-btn" class="btn btn-secondary btn-lg" type="button" disabled>
@@ -409,6 +446,18 @@
             <button id="rubric-grade-all-btn" class="btn btn-primary btn-lg grade-all-btn" type="button" disabled>
               Grade All Pages →
             </button>
+            <button id="rubric-go-step3-btn" class="btn btn-secondary btn-lg hidden" type="button">
+              Go to Step 3 →
+            </button>
+          </div>
+        </div>
+        <div id="grade-all-progress-wrap" class="progress-wrap hidden" aria-live="polite" style="margin-top: 12px;">
+          <div class="progress-meta">
+            <span id="grade-all-progress-label">Grading pages…</span>
+            <span id="grade-all-progress-percent">0%</span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="grade-all-progress-track">
+            <div id="grade-all-progress-fill" class="progress-fill"></div>
           </div>
         </div>
       </section>
@@ -471,6 +520,11 @@
           <p class="hint-lg">Give points once per group — you can always tweak an individual student below.</p>
         </div>
 
+        <div id="rc-problem-expected-bar" class="rc-problem-expected-bar hidden">
+          <span class="rc-expected-label">Expected answer:</span>
+          <span id="rc-problem-expected-math" class="rc-expected-math rubric-math-preview"></span>
+        </div>
+
         <div id="rc-clusters-empty" class="empty-state">
           Select a problem above to review its answer groups.
         </div>
@@ -503,7 +557,15 @@
           <p class="hint-lg">Everything runs right on your computer so student names and scores stay private.</p>
         </div>
 
-        <div class="fb-inputs-grid">
+        <div id="fb-carryover-banner" class="fb-carryover-banner hidden" role="status" aria-live="polite">
+          <div>
+            <strong>Carried over from Step 1</strong>
+            <span id="fb-carryover-summary" class="muted">Original PDF and lookup CSV loaded automatically in memory.</span>
+          </div>
+          <button id="fb-replace-files-btn" class="btn btn-ghost btn-sm" type="button">Replace files</button>
+        </div>
+
+        <div id="fb-inputs-grid" class="fb-inputs-grid">
           <label id="fb-pdf-drop" class="fb-dropzone" for="fb-pdf-input">
             <input id="fb-pdf-input" type="file" accept="application/pdf,.pdf" />
             <span class="fb-drop-title">Original PDF (with names)</span>
@@ -576,9 +638,9 @@
             <p class="hint-lg">Quick look before you download your graded class set.</p>
           </div>
           <div class="chunk-nav" aria-label="Annotated page preview selector">
-            <button id="fb-prev-page-btn" class="btn btn-ghost btn-sm" type="button" disabled>&lt; Prev page</button>
+            <button id="fb-prev-page-btn" class="btn btn-ghost btn-sm" type="button" disabled>&lt; Prev student</button>
             <span id="fb-page-indicator" class="chunk-indicator">Page —</span>
-            <button id="fb-next-page-btn" class="btn btn-ghost btn-sm" type="button" disabled>Next page &gt;</button>
+            <button id="fb-next-page-btn" class="btn btn-ghost btn-sm" type="button" disabled>Next student &gt;</button>
           </div>
         </div>
 
@@ -588,7 +650,7 @@
 
         <div id="fb-preview-wrap" class="fb-preview-wrap hidden" style="margin-top: 12px;">
           <div id="fb-preview-meta" class="fb-preview-meta"></div>
-          <div id="fb-canvas-stage" class="canvas-stage fb-canvas-stage"></div>
+          <div id="fb-canvas-stage" class="fb-chunk-thumbs-grid"></div>
         </div>
       </section>
 

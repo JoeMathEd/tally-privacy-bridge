@@ -261,6 +261,32 @@ const els = {
   rubricClusterBtn: document.getElementById('rubric-cluster-btn'),
   rcRunClusterBtn: document.getElementById('rc-run-cluster-btn'),
   rcEmptyClusterBtn: document.getElementById('rc-empty-cluster-btn'),
+  // v16 UX/UI upgrades
+  tallyStickyBar: document.getElementById('tally-sticky-bar'),
+  siteHeader: document.querySelector('.site-header'),
+  step1BlankQuizInput: document.getElementById('step1-blank-quiz-input'),
+  step1BlankQuizName: document.getElementById('step1-blank-quiz-name'),
+  step1BlankQuizClearBtn: document.getElementById('step1-blank-quiz-clear-btn'),
+  sanitizedPreviewsPanel: document.getElementById('sanitized-previews-panel'),
+  sanitizedThumbsGrid: document.getElementById('sanitized-thumbs-grid'),
+  lookupCsvPreviewWrap: document.getElementById('lookup-csv-preview-wrap'),
+  rubricDraftProgressWrap: document.getElementById('rubric-draft-progress-wrap'),
+  rubricDraftProgressLabel: document.getElementById('rubric-draft-progress-label'),
+  rubricDraftProgressPercent: document.getElementById('rubric-draft-progress-percent'),
+  rubricDraftProgressTrack: document.getElementById('rubric-draft-progress-track'),
+  rubricDraftProgressFill: document.getElementById('rubric-draft-progress-fill'),
+  gradeAllProgressWrap: document.getElementById('grade-all-progress-wrap'),
+  gradeAllProgressLabel: document.getElementById('grade-all-progress-label'),
+  gradeAllProgressPercent: document.getElementById('grade-all-progress-percent'),
+  gradeAllProgressTrack: document.getElementById('grade-all-progress-track'),
+  gradeAllProgressFill: document.getElementById('grade-all-progress-fill'),
+  rubricGoStep3Btn: document.getElementById('rubric-go-step3-btn'),
+  rcProblemExpectedBar: document.getElementById('rc-problem-expected-bar'),
+  rcProblemExpectedMath: document.getElementById('rc-problem-expected-math'),
+  fbCarryoverBanner: document.getElementById('fb-carryover-banner'),
+  fbCarryoverSummary: document.getElementById('fb-carryover-summary'),
+  fbReplaceFilesBtn: document.getElementById('fb-replace-files-btn'),
+  fbInputsGrid: document.getElementById('fb-inputs-grid'),
   rubricGradeAllBtn: document.getElementById('rubric-grade-all-btn'),
   rubricStatusBanner: document.getElementById('rubric-status-banner'),
   rubricStatusText: document.getElementById('rubric-status-text'),
@@ -268,7 +294,38 @@ const els = {
 };
 
 
+let tallyBarPromoted = false;
+let tallyInitialMountDone = false;
+
+function promoteTallyBarToTop() {
+  if (tallyBarPromoted) return;
+  const bar = els.tallyStickyBar;
+  const header = els.siteHeader;
+  if (!bar || !header) return;
+  tallyBarPromoted = true;
+  if (header.parentNode) {
+    header.parentNode.insertBefore(bar, header);
+  }
+  bar.classList.remove('is-below-header');
+  bar.classList.add('is-promoted');
+}
+
+function setGenericProgress(wrap, labelEl, pctEl, trackEl, fillEl, current, total, labelText) {
+  if (!wrap || !labelEl || !pctEl || !trackEl || !fillEl) return;
+  const safeTotal = Math.max(1, Number(total) || 1);
+  const clamped = Math.max(0, Math.min(safeTotal, Number(current) || 0));
+  const pct = Math.round((clamped / safeTotal) * 100);
+  wrap.classList.remove('hidden');
+  labelEl.textContent = labelText;
+  pctEl.textContent = `${pct}%`;
+  trackEl.setAttribute('aria-valuenow', String(pct));
+  fillEl.style.width = `${pct}%`;
+}
+
 function tallySet(nextState, optionalLine) {
+  if (tallyInitialMountDone) {
+    promoteTallyBarToTop();
+  }
   if (window.TallyCompanion && typeof window.TallyCompanion.setState === 'function') {
     window.TallyCompanion.setState(nextState, optionalLine);
   }
@@ -315,7 +372,7 @@ function scheduleKatexRetryForRubric() {
   window.addEventListener(
     'load',
     () => {
-      document.querySelectorAll('.rubric-math-preview[data-raw-math]').forEach((el) => {
+      document.querySelectorAll('.rubric-math-preview[data-raw-math], .rc-expected-math[data-raw-math]').forEach((el) => {
         renderRubricMathPreview(el, el.getAttribute('data-raw-math') || '');
       });
     },
@@ -1484,6 +1541,9 @@ async function runSanitization() {
     els.ocrGoStep2Btn.classList.add('hidden');
     updateLiveControls();
 
+    renderSanitizedStep1Previews(anonymizedPagesForOcr, csvRows);
+    await carryOverStep1ToStep3(csvRows);
+
     els.pdfOutName.textContent = state.lastPdfName;
     els.csvOutName.textContent = state.lastCsvName;
     els.doneSummary.textContent =
@@ -1502,6 +1562,115 @@ async function runSanitization() {
   } finally {
     state.isProcessing = false;
     updateControls();
+  }
+}
+
+function renderSanitizedStep1Previews(sanitizedPages, csvRows) {
+  if (!els.sanitizedPreviewsPanel || !els.sanitizedThumbsGrid || !els.lookupCsvPreviewWrap) return;
+  els.sanitizedThumbsGrid.innerHTML = '';
+  els.lookupCsvPreviewWrap.innerHTML = '';
+
+  const pages = Array.isArray(sanitizedPages) ? sanitizedPages : [];
+  if (pages.length === 0) {
+    els.sanitizedPreviewsPanel.classList.add('hidden');
+    return;
+  }
+
+  pages.forEach((p) => {
+    const card = document.createElement('div');
+    card.className = 'sanitized-thumb-card';
+    const img = document.createElement('img');
+    img.alt = p.page_id || 'Sanitized page';
+    img.loading = 'lazy';
+    img.src = URL.createObjectURL(p.jpegBlob);
+    const cap = document.createElement('div');
+    cap.className = 'sanitized-thumb-cap';
+    cap.textContent = p.page_id || `P${p.page_offset || ''}`;
+    card.appendChild(img);
+    card.appendChild(cap);
+    els.sanitizedThumbsGrid.appendChild(card);
+  });
+
+  if (Array.isArray(csvRows) && csvRows.length > 0) {
+    const table = document.createElement('table');
+    table.className = 'lookup-csv-table';
+    const thead = document.createElement('thead');
+    const hrow = document.createElement('tr');
+    ['submission_id', 'page_id', 'orig_p', 'chunk', 'offset', 'boxes'].forEach((col) => {
+      const th = document.createElement('th');
+      th.textContent = col;
+      hrow.appendChild(th);
+    });
+    thead.appendChild(hrow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    csvRows.forEach((r) => {
+      const tr = document.createElement('tr');
+      [r.submission_id, r.page_id, r.original_page_number, r.chunk_index, r.page_offset, r.redacted_box_count].forEach((val) => {
+        const td = document.createElement('td');
+        td.textContent = String(val ?? '');
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    els.lookupCsvPreviewWrap.appendChild(table);
+  }
+
+  els.sanitizedPreviewsPanel.classList.remove('hidden');
+}
+
+function updateStep3InputsVisibility() {
+  if (!els.fbCarryoverBanner || !els.fbInputsGrid) return;
+  const shouldHideManual = Boolean(state.hasAutoCarryover && !state.isPresanitizedImport && !state.fbReplaceExpanded);
+  els.fbCarryoverBanner.classList.toggle('hidden', !Boolean(state.hasAutoCarryover && !state.isPresanitizedImport));
+  els.fbInputsGrid.classList.toggle('hidden', shouldHideManual);
+}
+
+async function carryOverStep1ToStep3(csvRows) {
+  if (state.isPresanitizedImport || !state.pdfBytes || !state.pdfDoc || !state.libsReady) {
+    state.hasAutoCarryover = false;
+    updateStep3InputsVisibility();
+    return;
+  }
+  try {
+    const csvText = buildCsv(csvRows);
+    const map = parseLookupCsv(csvText);
+
+    const libDoc = await state.pdfLib.PDFDocument.load(state.pdfBytes, { ignoreEncryption: true });
+    const sizeMap = new Map();
+    libDoc.getPages().forEach((p, idx) => {
+      const { width, height } = p.getSize();
+      const rot = normalizeRotation(p.getRotation().angle);
+      const dispW = rot === 90 || rot === 270 ? height : width;
+      const dispH = rot === 90 || rot === 270 ? width : height;
+      sizeMap.set(idx + 1, { width, height, rot, dispW, dispH });
+    });
+
+    fbState.pdfBytes = state.pdfBytes.slice();
+    fbState.pdfDoc = state.pdfDoc;
+    fbState.numPages = state.numPages;
+    fbState.pdfFileName = state.fileName || `${state.fileStem}.pdf`;
+    fbState.pdfFileStem = state.fileStem || 'document';
+    fbState.pageSizesByNum = sizeMap;
+    fbState.lookupByPageId = map;
+    fbState.lookupFileName = state.lastCsvName || `lookup_${state.fileStem}.csv`;
+
+    els.fbPdfName.textContent = `${fbState.pdfFileName} (from Step 1)`;
+    els.fbPdfDrop.classList.add('is-loaded');
+    els.fbCsvName.textContent = `${fbState.lookupFileName} (${map.size} mapping${map.size === 1 ? '' : 's'})`;
+    els.fbCsvDrop.classList.add('is-loaded');
+
+    state.hasAutoCarryover = true;
+    state.fbReplaceExpanded = false;
+    if (els.fbCarryoverSummary) {
+      els.fbCarryoverSummary.textContent = `${fbState.pdfFileName} (${fbState.numPages} page${fbState.numPages === 1 ? '' : 's'}) and ${fbState.lookupFileName} loaded automatically in memory.`;
+    }
+    updateStep3InputsVisibility();
+    rebuildFeedbackMatches();
+  } catch (err) {
+    console.warn('carryOverStep1ToStep3 failed:', err);
   }
 }
 
@@ -1921,6 +2090,17 @@ function updateFbControls() {
   els.fbOutNameHint.textContent = `annotated_${fbState.pdfFileStem}.pdf`;
 }
 
+function getFbStudentChunks() {
+  const chunkSize = Math.max(1, Number(state.pagesPerSubmission) || 1);
+  const bySub = new Map();
+  fbState.matchedPages.forEach((mp, idx) => {
+    const key = mp.submissionId || `chunk-${Math.floor(idx / chunkSize)}`;
+    if (!bySub.has(key)) bySub.set(key, []);
+    bySub.get(key).push(mp);
+  });
+  return Array.from(bySub.entries()).map(([id, pages]) => ({ id, pages }));
+}
+
 async function renderFbPreviewPage() {
   const token = ++fbState.renderToken;
   els.fbCanvasStage.innerHTML = '';
@@ -1934,194 +2114,98 @@ async function renderFbPreviewPage() {
   els.fbPreviewEmpty.classList.add('hidden');
   els.fbPreviewWrap.classList.remove('hidden');
 
-  const item = fbState.matchedPages[fbState.previewIndex];
-  const visible = getVisibleAnnotations(item.pageData);
-  const subLabel = item.submissionId ? ` · ${item.submissionId}` : '';
-  els.fbPreviewMeta.textContent = `${item.pageId}${subLabel} (Original PDF p.${item.originalPageNumber}) · ${visible.length} annotation${visible.length === 1 ? '' : 's'}`;
+  const chunks = getFbStudentChunks();
+  const safeChunkIdx = Math.max(0, Math.min(chunks.length - 1, fbState.previewIndex));
+  fbState.previewIndex = safeChunkIdx;
+  const chunk = chunks[safeChunkIdx];
+  const totalAnn = chunk.pages.reduce((acc, p) => acc + getVisibleAnnotations(p.pageData).length, 0);
+  els.fbPageIndicator.textContent = `Student ${safeChunkIdx + 1} of ${chunks.length}`;
+  els.fbPrevPageBtn.disabled = safeChunkIdx <= 0;
+  els.fbNextPageBtn.disabled = safeChunkIdx >= chunks.length - 1;
+  els.fbPreviewMeta.textContent = `${chunk.id} · ${chunk.pages.length} page${chunk.pages.length === 1 ? '' : 's'} · ${totalAnn} annotation${totalAnn === 1 ? '' : 's'}`;
 
   try {
-    const page = await fbState.pdfDoc.getPage(item.originalPageNumber);
-    if (token !== fbState.renderToken) return;
+    for (const item of chunk.pages) {
+      if (token !== fbState.renderToken) return;
+      const visible = getVisibleAnnotations(item.pageData);
+      const page = await fbState.pdfDoc.getPage(item.originalPageNumber);
+      if (token !== fbState.renderToken) return;
 
-    const baseViewport = page.getViewport({ scale: 1 });
-    const scale = Math.min(2, PREVIEW_MAX_WIDTH / baseViewport.width);
-    const viewport = page.getViewport({ scale });
+      const baseViewport = page.getViewport({ scale: 1 });
+      const thumbTargetWidth = 220;
+      const scale = Math.min(1.5, thumbTargetWidth / baseViewport.width);
+      const viewport = page.getViewport({ scale });
 
-    const canvas = document.createElement('canvas');
-    canvas.className = 'preview-canvas';
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
+      const card = document.createElement('div');
+      card.className = 'fb-chunk-thumb-card';
+      const head = document.createElement('div');
+      head.className = 'fb-chunk-thumb-head';
+      head.textContent = `${item.pageId} (p.${item.originalPageNumber})`;
+      card.appendChild(head);
 
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    if (token !== fbState.renderToken) return;
+      const stage = document.createElement('div');
+      stage.className = 'fb-chunk-thumb-stage';
 
-    const overlay = document.createElement('div');
-    overlay.className = 'fb-overlay-layer';
+      const canvas = document.createElement('canvas');
+      canvas.className = 'preview-canvas';
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
 
-    // Score header banner
-    if (fbState.showScore && (item.submissionData || item.pageData.needs_human_review)) {
-      const banner = document.createElement('div');
-      banner.className = 'fb-score-banner';
-      if (item.submissionData && item.submissionData.total_score !== undefined) {
-        const total = formatScoreNum(item.submissionData.total_score);
-        const max = formatScoreNum(item.submissionData.max_score);
-        const scoreSpan = document.createElement('span');
-        scoreSpan.textContent = max ? `Score: ${total} / ${max}` : `Score: ${total}`;
-        banner.appendChild(scoreSpan);
-      }
-      if (item.pageData.needs_human_review) {
-        const rev = document.createElement('span');
-        rev.className = 'fb-review-pill';
-        rev.textContent = 'Review flagged';
-        banner.appendChild(rev);
-      }
-      overlay.appendChild(banner);
-    }
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      if (token !== fbState.renderToken) return;
 
-    // Annotation highlights & badges
-    for (const { ann, style } of visible) {
-      const box = document.createElement('div');
-      box.className = 'fb-ann-box';
-      box.style.left = `${ann.u1 * 100}%`;
-      box.style.top = `${ann.v1 * 100}%`;
-      box.style.width = `${(ann.u2 - ann.u1) * 100}%`;
-      box.style.height = `${(ann.v2 - ann.v1) * 100}%`;
-      box.style.borderColor = style.stroke;
-      box.style.background = style.fill;
-      overlay.appendChild(box);
+      const overlay = document.createElement('div');
+      overlay.className = 'fb-overlay-layer';
 
-      if (fbState.showBadges) {
-        const pill = document.createElement('span');
-        pill.className = 'fb-pill';
-        pill.textContent = style.badgeText;
-        pill.style.background = style.stroke;
-        pill.style.left = `${Math.min(88, ann.u1 * 100)}%`;
-        const topPct = ann.v1 > 0.04 ? (ann.v1 * 100) - 2.4 : (ann.v2 * 100) + 0.3;
-        pill.style.top = `${Math.max(0.5, Math.min(96, topPct))}%`;
-        overlay.appendChild(pill);
+      if (fbState.showScore && (item.submissionData || item.pageData.needs_human_review)) {
+        const banner = document.createElement('div');
+        banner.className = 'fb-score-banner';
+        banner.style.fontSize = '0.58rem';
+        banner.style.padding = '2px 5px';
+        if (item.submissionData && item.submissionData.total_score !== undefined) {
+          const total = formatScoreNum(item.submissionData.total_score);
+          const max = formatScoreNum(item.submissionData.max_score);
+          const scoreSpan = document.createElement('span');
+          scoreSpan.textContent = max ? `Score: ${total}/${max}` : `Score: ${total}`;
+          banner.appendChild(scoreSpan);
+        } else {
+          const scoreSpan = document.createElement('span');
+          scoreSpan.textContent = 'Review';
+          banner.appendChild(scoreSpan);
+        }
+        overlay.appendChild(banner);
       }
 
-      if (fbState.showNotes && ann.noteText && (ann.status === 'error' || ann.status === 'note' || ann.status === 'unverified' || ann.status === 'ecf')) {
-        const note = document.createElement('div');
-        note.className = 'fb-note-tag';
-        note.textContent = ann.noteText.length > 90 ? `${ann.noteText.slice(0, 87)}…` : ann.noteText;
-        note.style.left = `${Math.min(68, ann.u1 * 100)}%`;
-        note.style.top = `${Math.min(93, (ann.v2 * 100) + 0.5)}%`;
-        overlay.appendChild(note);
+      for (const ann of visible) {
+        const box = ann.bbox;
+        if (!box) continue;
+        const isPrompt = ann.kind === 'prompt';
+        const el = document.createElement('div');
+        el.className = `fb-ann-overlay${isPrompt ? ' is-prompt' : ''}`;
+        el.style.left = `${clamp01(box.x_min) * 100}%`;
+        el.style.top = `${clamp01(box.y_min) * 100}%`;
+        el.style.width = `${Math.max(0.02, clamp01(box.x_max) - clamp01(box.x_min)) * 100}%`;
+        el.style.height = `${Math.max(0.015, clamp01(box.y_max) - clamp01(box.y_min)) * 100}%`;
+        if (fbState.showBadges && ann.badge) {
+          const badge = document.createElement('span');
+          badge.className = 'fb-ann-badge';
+          badge.style.fontSize = '0.52rem';
+          badge.textContent = ann.badge;
+          el.appendChild(badge);
+        }
+        overlay.appendChild(el);
       }
+
+      stage.appendChild(canvas);
+      stage.appendChild(overlay);
+      card.appendChild(stage);
+      els.fbCanvasStage.appendChild(card);
     }
-
-    els.fbCanvasStage.append(canvas, overlay);
   } catch (err) {
-    if (token !== fbState.renderToken) return;
-    els.fbCanvasStage.textContent = `Could not render page preview: ${err.message}`;
+    showInlineError(els.fbError, `Preview failed: ${err.message}`);
   }
 }
 
-async function handleFbPdfSelected(file) {
-  showInlineError(els.fbError, '');
-  els.fbDoneBanner.classList.add('hidden');
-  if (!file) return;
-  if (!state.libsReady) {
-    showInlineError(els.fbError, 'Place the local libraries in privacy-bridge/lib/ first.');
-    return;
-  }
-
-  try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const pdfDoc = await state.pdfjsLib.getDocument({ data: bytes.slice() }).promise;
-
-    // Extract page sizes & /Rotate via pdf-lib for exact aspect-ratio checks
-    const libDoc = await state.pdfLib.PDFDocument.load(bytes, { ignoreEncryption: true });
-    const libPages = libDoc.getPages();
-    const sizeMap = new Map();
-    libPages.forEach((p, idx) => {
-      const { width, height } = p.getSize();
-      const rot = normalizeRotation(p.getRotation().angle);
-      const dispW = rot === 90 || rot === 270 ? height : width;
-      const dispH = rot === 90 || rot === 270 ? width : height;
-      sizeMap.set(idx + 1, { width, height, rot, dispW, dispH });
-    });
-
-    fbState.pdfBytes = bytes;
-    fbState.pdfDoc = pdfDoc;
-    fbState.numPages = pdfDoc.numPages;
-    fbState.pdfFileName = file.name;
-    fbState.pdfFileStem = getFileStem(file.name);
-    fbState.pageSizesByNum = sizeMap;
-
-    els.fbPdfName.textContent = `${file.name} (${pdfDoc.numPages} page${pdfDoc.numPages === 1 ? '' : 's'})`;
-    els.fbPdfDrop.classList.add('is-loaded');
-    rebuildFeedbackMatches();
-  } catch (err) {
-    showInlineError(els.fbError, `Could not open original PDF: ${err.message}`);
-  }
-}
-
-async function handleFbCsvSelected(file) {
-  showInlineError(els.fbError, '');
-  els.fbDoneBanner.classList.add('hidden');
-  if (!file) return;
-
-  try {
-    const text = await file.text();
-    const map = parseLookupCsv(text);
-    fbState.lookupByPageId = map;
-    fbState.lookupFileName = file.name;
-    els.fbCsvName.textContent = `${file.name} (${map.size} page mapping${map.size === 1 ? '' : 's'})`;
-    els.fbCsvDrop.classList.add('is-loaded');
-    rebuildFeedbackMatches();
-  } catch (err) {
-    showInlineError(els.fbError, `Lookup CSV error: ${err.message}`);
-  }
-}
-
-function applyFeedbackDataToStep3(data, displayName, opts = {}) {
-  if (!data || typeof data !== 'object' || !Array.isArray(data.pages)) {
-    throw new Error('feedback.json must be an object containing a "pages" array.');
-  }
-
-  const subMap = new Map();
-  if (Array.isArray(data.submissions)) {
-    for (const s of data.submissions) {
-      const sid = String(s?.submission_id ?? '').trim();
-      if (sid) subMap.set(sid, s);
-    }
-  }
-
-  const pageCount = data.pages.length;
-  fbState.feedbackData = data;
-  fbState.feedbackFileName = displayName || 'feedback.json';
-  fbState.submissionsById = subMap;
-  els.fbJsonName.textContent = opts.fromStep2
-    ? `Ready from Step 2 (${pageCount} page${pageCount === 1 ? '' : 's'})`
-    : `${fbState.feedbackFileName} (${pageCount} page${pageCount === 1 ? '' : 's'})`;
-  els.fbJsonDrop.classList.add('is-loaded');
-  showInlineError(els.fbError, '');
-  rebuildFeedbackMatches();
-  updateFbControls();
-  if (fbState.pdfDoc && fbState.matchedPages.length > 0) {
-    renderFbPreviewPage();
-  }
-}
-
-async function handleFbJsonSelected(file) {
-  showInlineError(els.fbError, '');
-  els.fbDoneBanner.classList.add('hidden');
-  if (!file) return;
-
-  try {
-    const text = await file.text();
-    const data = JSON.parse(text);
-    if (!data || typeof data !== 'object' || !Array.isArray(data.pages)) {
-      throw new Error('feedback.json must be an object containing a "pages" array.');
-    }
-
-    applyFeedbackDataToStep3(data, file.name, { fromStep2: false });
-  } catch (err) {
-    showInlineError(els.fbError, `feedback.json error: ${err.message}`);
-  }
-}
 
 async function exportAnnotatedPdf() {
   if (!state.libsReady || !fbState.pdfBytes || fbState.matchedPages.length === 0 || fbState.isExporting) {
@@ -2674,8 +2758,31 @@ function triggerTallyForClusterScore(cluster, pointsNum, inferredMax) {
   }
 }
 
+function updateRcExpectedAnswerBar(prob) {
+  if (!els.rcProblemExpectedBar || !els.rcProblemExpectedMath) return;
+  if (!prob || !liveState.rubric || !Array.isArray(liveState.rubric.problems)) {
+    els.rcProblemExpectedBar.classList.add('hidden');
+    return;
+  }
+  const targetKey = String(prob.problemLabel ?? prob.key ?? '').trim().toLowerCase();
+  const match = liveState.rubric.problems.find((rp) => {
+    const rid = String(rp.problem_id ?? '').trim().toLowerCase();
+    const rlbl = String(rp.label ?? '').trim().toLowerCase();
+    return (rid && rid === targetKey) || (rlbl && rlbl === targetKey);
+  });
+  const ans = match ? String(match.expected_answer ?? '').trim() : '';
+  if (!ans) {
+    els.rcProblemExpectedBar.classList.add('hidden');
+    return;
+  }
+  els.rcProblemExpectedBar.classList.remove('hidden');
+  renderRubricMathPreview(els.rcProblemExpectedMath, ans);
+}
+
 function renderRcClusters() {
   els.rcClustersContainer.innerHTML = '';
+  const activeProbForAns = rcState.activeProblemKey ? rcState.problemsMap.get(rcState.activeProblemKey) : null;
+  updateRcExpectedAnswerBar(activeProbForAns);
   const prob = rcState.activeProblemKey ? rcState.problemsMap.get(rcState.activeProblemKey) : null;
   if (!prob) {
     els.rcClustersEmpty.classList.remove('hidden');
@@ -3274,7 +3381,7 @@ function updateLiveControls() {
   els.rubricDraftBtn.disabled = busy;
   els.rubricDraftBtn.textContent = liveState.isDraftingRubric ? 'Drafting…' : 'Draft Rubric with Tally';
   els.rubricRegradeBtn.disabled = !hasOcr || !hasRubric || busy;
-  els.rubricRegradeBtn.textContent = liveState.isRegrading ? 'Regrading…' : 'Regrade (Instant, Zero AI)';
+  els.rubricRegradeBtn.textContent = liveState.isRegrading ? 'Regrading…' : 'Regrade (Zero AI)';
   const canCluster = hasOcr && hasRubric && !busy;
   els.rubricClusterBtn.disabled = !canCluster;
   els.rubricClusterBtn.textContent = liveState.isClustering ? 'Grouping…' : 'Group Open-Ended Responses';
@@ -3912,7 +4019,15 @@ function renderRubricEditor() {
     grid.appendChild(makeField('Grading mode', modeSelect, 'rubric-problem-wide'));
     grid.appendChild(makeField('Numeric tolerance', tolInput));
     grid.appendChild(makeField('Unit penalty ratio', unitInput));
-    grid.appendChild(makeField('Expected answer', ansInput, 'rubric-problem-wide'));
+    const ansFieldWrap = makeField('Expected answer', ansInput, 'rubric-problem-wide');
+    const inlineAnsPreview = document.createElement('div');
+    inlineAnsPreview.className = 'rubric-math-preview rubric-inline-math-preview';
+    renderRubricMathPreview(inlineAnsPreview, prob.expected_answer);
+    ansInput.addEventListener('input', () => {
+      renderRubricMathPreview(inlineAnsPreview, ansInput.value);
+    });
+    ansFieldWrap.appendChild(inlineAnsPreview);
+    grid.appendChild(ansFieldWrap);
 
     const ansPreviewWrap = document.createElement('div');
     ansPreviewWrap.className = 'rubric-field rubric-problem-full';
@@ -4568,6 +4683,9 @@ async function handlePresanitizedPdfSelected(file) {
     }
 
     state.isPresanitizedImport = true;
+    state.hasAutoCarryover = false;
+    state.fbReplaceExpanded = false;
+    updateStep3InputsVisibility();
     els.pdfOutName.textContent = file.name;
     els.csvOutName.textContent = `lookup_${state.fileStem}.csv`;
     // Harmonize both download cards cleanly for pre-sanitized import mode
@@ -4693,9 +4811,88 @@ async function autoDraftRubricFromPage1(opts = {}) {
 
   liveState.isDraftingRubric = true;
   showInlineError(els.rubricError, '');
-  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Scanning problems across your first submission…', false);
+  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Scanning problems to draft your rubrics…', false);
+  setGenericProgress(
+    els.rubricDraftProgressWrap,
+    els.rubricDraftProgressLabel,
+    els.rubricDraftProgressPercent,
+    els.rubricDraftProgressTrack,
+    els.rubricDraftProgressFill,
+    0,
+    1,
+    'Scanning problems to draft your rubrics…',
+  );
   updateLiveControls();
   tallySet('thinking', 'Scanning problems to draft your rubrics…');
+
+  // If teacher attached an optional blank assessment in Step 1 or Step 2, prefer it for clean rubric drafting!
+  if (liveState.rubricDraftImageFile) {
+    try {
+      const f = liveState.rubricDraftImageFile;
+      const lower = f.name.toLowerCase();
+      setGenericProgress(
+        els.rubricDraftProgressWrap,
+        els.rubricDraftProgressLabel,
+        els.rubricDraftProgressPercent,
+        els.rubricDraftProgressTrack,
+        els.rubricDraftProgressFill,
+        1,
+        3,
+        `Reading blank assessment (${f.name})…`,
+      );
+      let blankPrompt = '';
+      if (lower.endsWith('.tex')) {
+        blankPrompt = (await f.text()).trim();
+      } else if (lower.endsWith('.docx')) {
+        blankPrompt = await extractTextFromDocxClientSide(f);
+      } else if (f.type === 'application/pdf' || lower.endsWith('.pdf')) {
+        const res = await extractTextFromPdfClientSide(f, MAX_BLANK_PDF_PAGES);
+        blankPrompt = res.text || '';
+      }
+      if (blankPrompt && blankPrompt.trim().length >= 20) {
+        setGenericProgress(
+          els.rubricDraftProgressWrap,
+          els.rubricDraftProgressLabel,
+          els.rubricDraftProgressPercent,
+          els.rubricDraftProgressTrack,
+          els.rubricDraftProgressFill,
+          2,
+          3,
+          'Drafting rubric from your blank assessment…',
+        );
+        const parsed = await callGenerateRubricJson({
+          prompt_text: blankPrompt,
+          canonical_latex: '',
+          target_total_points: parseTargetPointsFromText(blankPrompt),
+        });
+        liveState.rubric = normalizeRubricData(parsed);
+        liveState.rubricFileName = 'rubric_from_blank.json';
+        renderRubricEditor();
+        const cnt = liveState.rubric.problems.length;
+        setGenericProgress(
+          els.rubricDraftProgressWrap,
+          els.rubricDraftProgressLabel,
+          els.rubricDraftProgressPercent,
+          els.rubricDraftProgressTrack,
+          els.rubricDraftProgressFill,
+          3,
+          3,
+          `Drafted ${cnt} problem${cnt === 1 ? '' : 's'} from your blank assessment.`,
+        );
+        showStatusBanner(
+          els.rubricStatusBanner,
+          els.rubricStatusText,
+          `Drafted ${cnt} problem${cnt === 1 ? '' : 's'} from your blank assessment (${f.name}). Review points and expected answers below.`,
+          false,
+        );
+        nextTallyState = 'happy';
+        nextTallyLine = `Drafted ${cnt} problem${cnt === 1 ? '' : 's'} from your blank assessment!`;
+        return true;
+      }
+    } catch (blankErr) {
+      console.warn('Blank assessment extraction fell back to Student 1 OCR:', blankErr);
+    }
+  }
 
   let nextTallyState = 'confused';
   let nextTallyLine = "Couldn't find problem text on Page 1 — upload your blank quiz or paste the prompt below.";
@@ -4786,6 +4983,16 @@ async function autoDraftRubricFromPage1(opts = {}) {
         } finally {
           completed += 1;
           const statusMsg = `Drafted ${completed} of ${total} problem rubric${total === 1 ? '' : 's'}…`;
+          setGenericProgress(
+            els.rubricDraftProgressWrap,
+            els.rubricDraftProgressLabel,
+            els.rubricDraftProgressPercent,
+            els.rubricDraftProgressTrack,
+            els.rubricDraftProgressFill,
+            completed,
+            total,
+            statusMsg,
+          );
           showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, statusMsg, false);
           tallySet('thinking', statusMsg);
         }
@@ -4872,7 +5079,18 @@ async function runGradeAllPages() {
 
   liveState.isGradingAll = true;
   showInlineError(els.rubricError, '');
-  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Grading all pages instantly (zero AI)…', false);
+  const gradeTotalSteps = Math.max(2, (liveState.rubric?.problems?.length || 1) + 2);
+  setGenericProgress(
+    els.gradeAllProgressWrap,
+    els.gradeAllProgressLabel,
+    els.gradeAllProgressPercent,
+    els.gradeAllProgressTrack,
+    els.gradeAllProgressFill,
+    1,
+    gradeTotalSteps,
+    'Grading all pages…',
+  );
+  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Grading all pages…', false);
   updateLiveControls();
   tallySet('focused', 'Grading all pages right now…');
 
@@ -4898,6 +5116,19 @@ async function runGradeAllPages() {
     els.rcFbName.textContent = rcState.feedbackFileName;
 
     applyFeedbackDataToStep3(updatedFeedback, rcState.feedbackFileName, { fromStep2: true });
+    if (els.rubricGoStep3Btn) {
+      els.rubricGoStep3Btn.classList.remove('hidden');
+    }
+    setGenericProgress(
+      els.gradeAllProgressWrap,
+      els.gradeAllProgressLabel,
+      els.gradeAllProgressPercent,
+      els.gradeAllProgressTrack,
+      els.gradeAllProgressFill,
+      gradeTotalSteps - 1,
+      gradeTotalSteps,
+      'Checking open-ended responses…',
+    );
 
     updateRcButtons();
     updateRcProgressUI();
@@ -4934,6 +5165,16 @@ async function runGradeAllPages() {
       });
 
       const pCount = map.size;
+      setGenericProgress(
+        els.gradeAllProgressWrap,
+        els.gradeAllProgressLabel,
+        els.gradeAllProgressPercent,
+        els.gradeAllProgressTrack,
+        els.gradeAllProgressFill,
+        gradeTotalSteps,
+        gradeTotalSteps,
+        `Done! Graded ${pageCount} page${pageCount === 1 ? '' : 's'} and grouped ${pCount} problem${pCount === 1 ? '' : 's'}.`,
+      );
       showStatusBanner(
         els.rubricStatusBanner,
         els.rubricStatusText,
@@ -4943,6 +5184,16 @@ async function runGradeAllPages() {
       tallySet('happy', `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'} — click a problem to review!`);
       els.rcClustersContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else {
+      setGenericProgress(
+        els.gradeAllProgressWrap,
+        els.gradeAllProgressLabel,
+        els.gradeAllProgressPercent,
+        els.gradeAllProgressTrack,
+        els.gradeAllProgressFill,
+        gradeTotalSteps,
+        gradeTotalSteps,
+        `Done! Graded ${pageCount} page${pageCount === 1 ? '' : 's'}.`,
+      );
       showStatusBanner(
         els.rubricStatusBanner,
         els.rubricStatusText,
@@ -5136,10 +5387,10 @@ async function runRegrade() {
     showStatusBanner(
       els.rubricStatusBanner,
       els.rubricStatusText,
-      `Regraded ${pageCount} page${pageCount === 1 ? '' : 's'} instantly with zero AI calls.`,
+      `Regraded ${pageCount} page${pageCount === 1 ? '' : 's'} with zero AI calls.`,
       false,
     );
-    tallySet('impressed', 'Instant regrade done! Scores and badges updated.');
+    tallySet('impressed', 'Regrade complete! Scores and badges updated.');
   } catch (err) {
     showInlineError(els.rubricError, formatApiError(err));
     tallySet('oops', 'Regrade failed — check the message below.');
@@ -5197,6 +5448,9 @@ async function runCluster() {
       false,
     );
     tallySet('happy', `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'} — click a problem to review!`);
+    if (els.rubricGoStep3Btn && fbState.feedbackData) {
+      els.rubricGoStep3Btn.classList.remove('hidden');
+    }
     if (els.rcProblemPills) {
       els.rcProblemPills.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -5380,7 +5634,8 @@ function bindEvents() {
     }
   });
   els.fbNextPageBtn.addEventListener('click', () => {
-    if (fbState.previewIndex < fbState.matchedPages.length - 1) {
+    const chunks = getFbStudentChunks();
+    if (fbState.previewIndex < chunks.length - 1) {
       fbState.previewIndex += 1;
       updateFbControls();
       renderFbPreviewPage();
@@ -5448,6 +5703,36 @@ function bindEvents() {
   if (els.rcRunClusterBtn) els.rcRunClusterBtn.addEventListener('click', runCluster);
   if (els.rcEmptyClusterBtn) els.rcEmptyClusterBtn.addEventListener('click', runCluster);
   els.rubricGradeAllBtn.addEventListener('click', runGradeAllPages);
+  if (els.rubricGoStep3Btn) {
+    els.rubricGoStep3Btn.addEventListener('click', () => switchTab('feedback'));
+  }
+  if (els.step1BlankQuizInput) {
+    els.step1BlankQuizInput.addEventListener('change', () => {
+      const f = els.step1BlankQuizInput.files?.[0] ?? null;
+      liveState.rubricDraftImageFile = f;
+      const label = f ? f.name : 'No blank copy attached (Tally will use Student 1 if omitted)';
+      if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = label;
+      if (els.rubricDraftImageName) els.rubricDraftImageName.textContent = f ? f.name : 'No file attached';
+      if (els.step1BlankQuizClearBtn) els.step1BlankQuizClearBtn.classList.toggle('hidden', !f);
+      if (f) tallySet('happy', `Got your blank copy (${f.name}) — I'll use it for a cleaner rubric!`);
+    });
+  }
+  if (els.step1BlankQuizClearBtn) {
+    els.step1BlankQuizClearBtn.addEventListener('click', () => {
+      liveState.rubricDraftImageFile = null;
+      if (els.step1BlankQuizInput) els.step1BlankQuizInput.value = '';
+      if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = 'No blank copy attached (Tally will use Student 1 if omitted)';
+      if (els.rubricDraftImageName) els.rubricDraftImageName.textContent = 'No file attached';
+      els.step1BlankQuizClearBtn.classList.add('hidden');
+    });
+  }
+  if (els.fbReplaceFilesBtn) {
+    els.fbReplaceFilesBtn.addEventListener('click', () => {
+      state.fbReplaceExpanded = !state.fbReplaceExpanded;
+      els.fbReplaceFilesBtn.textContent = state.fbReplaceExpanded ? 'Hide upload boxes' : 'Replace files';
+      updateStep3InputsVisibility();
+    });
+  }
 
   // Step 2 keyboard-first review shortcuts (J/K or arrows, 0-5 score, Enter next)
   document.addEventListener('keydown', (event) => {
@@ -5505,6 +5790,7 @@ loadReviewStateFromStorage();
 if (window.TallyCompanion && els.tallyMount) {
   window.TallyCompanion.mount(els.tallyMount);
   els.tallyVisibleToggle.checked = window.TallyCompanion.isVisible();
+  tallyInitialMountDone = true;
 }
 bindEvents();
 updateBadgePreview();
