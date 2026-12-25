@@ -2230,16 +2230,17 @@ h2 {
 }
 
 .sanitized-thumbs-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  max-height: 220px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 240px));
+  gap: 12px;
+  max-height: 360px;
   overflow-y: auto;
   padding: 2px;
+  align-items: start;
 }
 
 .sanitized-thumb-card {
-  width: 112px;
+  width: 100%;
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
@@ -2375,7 +2376,7 @@ h2 {
 /* 12. Step 3 smaller thumbnail previews showing full student chunk */
 .fb-chunk-thumbs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 240px));
   gap: 12px;
   align-items: start;
 }

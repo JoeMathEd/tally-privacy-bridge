@@ -488,11 +488,18 @@ function switchTab(tab) {
   els.stepBtn3.setAttribute('aria-selected', String(isDownload));
   els.panelDownload.classList.toggle('hidden', !isDownload);
 
-  if (isDownload && rcState.feedbackData && rcState.feedbackData !== fbState.feedbackData) {
-    try {
-      applyFeedbackDataToStep3(rcState.feedbackData, rcState.feedbackFileName || 'feedback_step2.json', { fromStep2: true });
-    } catch (err) {
-      showInlineError(els.fbError, `Could not sync feedback from Step 2: ${err.message}`);
+  if (isDownload) {
+    if (!state.isPresanitizedImport && !state.hasAutoCarryover && state.pdfBytes && Array.isArray(state.lastCsvRows) && state.lastCsvRows.length > 0) {
+      carryOverStep1ToStep3(state.lastCsvRows);
+    } else {
+      updateStep3InputsVisibility();
+    }
+    if (rcState.feedbackData && rcState.feedbackData !== fbState.feedbackData) {
+      try {
+        applyFeedbackDataToStep3(rcState.feedbackData, rcState.feedbackFileName || 'feedback_step2.json', { fromStep2: true });
+      } catch (err) {
+        showInlineError(els.fbError, `Could not sync feedback from Step 2: ${err.message}`);
+      }
     }
   }
 }
@@ -1374,9 +1381,14 @@ async function handlePdfSelected(file) {
   clearPreparedOutputs();
 
   if (!file) {
+    state.pdfBytes = null;
     state.pdfDoc = null;
     state.numPages = 0;
     state.fileName = '';
+    state.hasAutoCarryover = false;
+    state.fbReplaceExpanded = false;
+    state.lastCsvRows = null;
+    updateStep3InputsVisibility();
     els.fileName.textContent = 'No file selected';
     els.pdfSummary.classList.add('hidden');
     updateControls();
@@ -1391,7 +1403,9 @@ async function handlePdfSelected(file) {
 
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const loadingTask = state.pdfjsLib.getDocument({ data: bytes });
+    // Keep a detached-safe copy of the original PDF bytes for automatic Step 1 -> Step 3 carry-over
+    state.pdfBytes = new Uint8Array(bytes.slice());
+    const loadingTask = state.pdfjsLib.getDocument({ data: bytes.slice() });
     const pdfDoc = await loadingTask.promise;
 
     state.pdfDoc = pdfDoc;
@@ -1400,6 +1414,11 @@ async function handlePdfSelected(file) {
     state.fileStem = getFileStem(file.name);
     state.previewChunkIndex = 0;
     state.selectedBox = null;
+    state.isPresanitizedImport = false;
+    state.hasAutoCarryover = false;
+    state.fbReplaceExpanded = false;
+    state.lastCsvRows = null;
+    updateStep3InputsVisibility();
 
     els.fileName.textContent = file.name;
     els.pdfSummary.textContent = `${state.numPages} page${state.numPages === 1 ? '' : 's'} loaded`;
@@ -1541,6 +1560,7 @@ async function runSanitization() {
     els.ocrGoStep2Btn.classList.add('hidden');
     updateLiveControls();
 
+    state.lastCsvRows = csvRows.slice();
     renderSanitizedStep1Previews(anonymizedPagesForOcr, csvRows);
     await carryOverStep1ToStep3(csvRows);
 
@@ -1638,7 +1658,8 @@ async function carryOverStep1ToStep3(csvRows) {
     const csvText = buildCsv(csvRows);
     const map = parseLookupCsv(csvText);
 
-    const libDoc = await state.pdfLib.PDFDocument.load(state.pdfBytes, { ignoreEncryption: true });
+    const safeBytes = state.pdfBytes.slice();
+    const libDoc = await state.pdfLib.PDFDocument.load(safeBytes.slice(), { ignoreEncryption: true });
     const sizeMap = new Map();
     libDoc.getPages().forEach((p, idx) => {
       const { width, height } = p.getSize();
@@ -1648,7 +1669,7 @@ async function carryOverStep1ToStep3(csvRows) {
       sizeMap.set(idx + 1, { width, height, rot, dispW, dispH });
     });
 
-    fbState.pdfBytes = state.pdfBytes.slice();
+    fbState.pdfBytes = safeBytes;
     fbState.pdfDoc = state.pdfDoc;
     fbState.numPages = state.numPages;
     fbState.pdfFileName = state.fileName || `${state.fileStem}.pdf`;
@@ -2124,6 +2145,13 @@ async function renderFbPreviewPage() {
   els.fbNextPageBtn.disabled = safeChunkIdx >= chunks.length - 1;
   els.fbPreviewMeta.textContent = `${chunk.id} · ${chunk.pages.length} page${chunk.pages.length === 1 ? '' : 's'} · ${totalAnn} annotation${totalAnn === 1 ? '' : 's'}`;
 
+  const toCssRgba = (rgbArr, alpha = 1) => {
+    const r = Math.round((rgbArr?.[0] ?? 0) * 255);
+    const g = Math.round((rgbArr?.[1] ?? 0) * 255);
+    const b = Math.round((rgbArr?.[2] ?? 0) * 255);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  };
+
   try {
     for (const item of chunk.pages) {
       if (token !== fbState.renderToken) return;
@@ -2132,15 +2160,16 @@ async function renderFbPreviewPage() {
       if (token !== fbState.renderToken) return;
 
       const baseViewport = page.getViewport({ scale: 1 });
-      const thumbTargetWidth = 220;
-      const scale = Math.min(1.5, thumbTargetWidth / baseViewport.width);
+      // Render at crisp internal resolution (scaled down cleanly by CSS card width)
+      const renderTargetWidth = 560;
+      const scale = Math.min(2, renderTargetWidth / baseViewport.width);
       const viewport = page.getViewport({ scale });
 
       const card = document.createElement('div');
       card.className = 'fb-chunk-thumb-card';
       const head = document.createElement('div');
       head.className = 'fb-chunk-thumb-head';
-      head.textContent = `${item.pageId} (p.${item.originalPageNumber})`;
+      head.textContent = `${item.pageId} (p.${item.originalPageNumber}) · ${visible.length}`;
       card.appendChild(head);
 
       const stage = document.createElement('div');
@@ -2148,56 +2177,119 @@ async function renderFbPreviewPage() {
 
       const canvas = document.createElement('canvas');
       canvas.className = 'preview-canvas';
-      canvas.width = Math.round(viewport.width);
-      canvas.height = Math.round(viewport.height);
+      const W = Math.max(1, Math.round(viewport.width));
+      const H = Math.max(1, Math.round(viewport.height));
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
 
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      await page.render({ canvasContext: ctx, viewport }).promise;
       if (token !== fbState.renderToken) return;
 
-      const overlay = document.createElement('div');
-      overlay.className = 'fb-overlay-layer';
+      // Helper: draw pill label directly on canvas (mirrors exportAnnotatedPdf drawVisualPill)
+      const drawCanvasPill = (u, v, text, bgRgb, fgRgb, fontSize) => {
+        const safeText = String(text ?? '').trim();
+        if (!safeText) return;
+        ctx.save();
+        ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+        const padX = Math.max(3, fontSize * 0.45);
+        const padY = Math.max(2, fontSize * 0.3);
+        const tw = ctx.measureText(safeText).width;
+        const pw = tw + padX * 2;
+        const ph = fontSize + padY * 2;
+        const px = Math.max(2, Math.min(W - pw - 2, u * W));
+        const py = Math.max(2, Math.min(H - ph - 2, v * H));
 
+        ctx.fillStyle = toCssRgba(bgRgb, 0.94);
+        ctx.fillRect(px, py, pw, ph);
+        ctx.fillStyle = toCssRgba(fgRgb, 1);
+        ctx.textBaseline = 'top';
+        ctx.fillText(safeText, px + padX, py + padY);
+        ctx.restore();
+      };
+
+      // Score header banner (top-left of displayed page, mirrors exportAnnotatedPdf)
       if (fbState.showScore && (item.submissionData || item.pageData.needs_human_review)) {
-        const banner = document.createElement('div');
-        banner.className = 'fb-score-banner';
-        banner.style.fontSize = '0.58rem';
-        banner.style.padding = '2px 5px';
+        const scoreFontSize = Math.max(10, Math.min(15, W * 0.024));
+        let bannerText = '';
         if (item.submissionData && item.submissionData.total_score !== undefined) {
-          const total = formatScoreNum(item.submissionData.total_score);
-          const max = formatScoreNum(item.submissionData.max_score);
-          const scoreSpan = document.createElement('span');
-          scoreSpan.textContent = max ? `Score: ${total}/${max}` : `Score: ${total}`;
-          banner.appendChild(scoreSpan);
-        } else {
-          const scoreSpan = document.createElement('span');
-          scoreSpan.textContent = 'Review';
-          banner.appendChild(scoreSpan);
+          const totalScore = formatScoreNum(item.submissionData.total_score);
+          const maxScore = formatScoreNum(item.submissionData.max_score);
+          bannerText = maxScore ? `Score: ${totalScore} / ${maxScore}` : `Score: ${totalScore}`;
         }
-        overlay.appendChild(banner);
+        if (item.pageData.needs_human_review) {
+          bannerText = bannerText ? `${bannerText}  [Review flagged]` : 'Review flagged';
+        }
+        if (bannerText) {
+          ctx.save();
+          ctx.font = `700 ${scoreFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+          const padX = 7;
+          const padY = 5;
+          const bw = ctx.measureText(bannerText).width + padX * 2;
+          const bh = scoreFontSize + padY * 2;
+          const bx = 0.02 * W;
+          const by = 0.015 * H;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+          ctx.fillRect(bx, by, bw, bh);
+          ctx.strokeStyle = 'rgba(30, 41, 59, 0.9)';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(bx, by, bw, bh);
+          ctx.fillStyle = item.pageData.needs_human_review ? '#b45309' : '#111827';
+          ctx.textBaseline = 'top';
+          ctx.fillText(bannerText, bx + padX, by + padY);
+          ctx.restore();
+        }
       }
 
-      for (const ann of visible) {
-        const box = ann.bbox;
-        if (!box) continue;
-        const isPrompt = ann.kind === 'prompt';
-        const el = document.createElement('div');
-        el.className = `fb-ann-overlay${isPrompt ? ' is-prompt' : ''}`;
-        el.style.left = `${clamp01(box.x_min) * 100}%`;
-        el.style.top = `${clamp01(box.y_min) * 100}%`;
-        el.style.width = `${Math.max(0.02, clamp01(box.x_max) - clamp01(box.x_min)) * 100}%`;
-        el.style.height = `${Math.max(0.015, clamp01(box.y_max) - clamp01(box.y_min)) * 100}%`;
-        if (fbState.showBadges && ann.badge) {
-          const badge = document.createElement('span');
-          badge.className = 'fb-ann-badge';
-          badge.style.fontSize = '0.52rem';
-          badge.textContent = ann.badge;
-          el.appendChild(badge);
+      // Draw every annotation rectangle, badge, and feedback note directly on canvas
+      const badgeSize = Math.max(8, Math.min(12, W * 0.019));
+      const noteSize = Math.max(7.5, Math.min(11, W * 0.016));
+
+      for (const { ann, style } of visible) {
+        const x1 = clamp01(ann.u1) * W;
+        const y1 = clamp01(ann.v1) * H;
+        const x2 = clamp01(ann.u2) * W;
+        const y2 = clamp01(ann.v2) * H;
+        const rw = Math.max(4, x2 - x1);
+        const rh = Math.max(4, y2 - y1);
+
+        ctx.save();
+        ctx.fillStyle = toCssRgba(style.pdfFill, style.pdfOpacity ?? 0.22);
+        ctx.fillRect(x1, y1, rw, rh);
+        ctx.strokeStyle = toCssRgba(style.pdfStroke, 0.92);
+        ctx.lineWidth = Math.max(1.5, W * 0.003);
+        ctx.strokeRect(x1, y1, rw, rh);
+        ctx.restore();
+
+        if (fbState.showBadges && style.badgeText) {
+          const pillV = ann.v1 > 0.03 ? ann.v1 - (badgeSize + 6) / H : ann.v2 + 0.005;
+          drawCanvasPill(ann.u1, pillV, style.badgeText, style.pdfStroke, [1, 1, 1], badgeSize);
         }
-        overlay.appendChild(el);
+
+        if (fbState.showNotes && ann.noteText && (ann.status === 'error' || ann.status === 'note' || ann.status === 'unverified' || ann.status === 'ecf')) {
+          const rawNote = String(ann.noteText).trim();
+          const clipped = rawNote.length > 64 ? `${rawNote.slice(0, 61)}...` : rawNote;
+          if (clipped) {
+            ctx.save();
+            ctx.font = `500 ${noteSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+            const nw = Math.min(W - 8, ctx.measureText(clipped).width + 8);
+            const nh = noteSize + 6;
+            const nx = Math.max(4, Math.min(W - nw - 4, ann.u1 * W));
+            const ny = Math.max(4, Math.min(H - nh - 4, ann.v2 * H + 3));
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+            ctx.fillRect(nx, ny, nw, nh);
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.9)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(nx, ny, nw, nh);
+            ctx.fillStyle = '#1e293b';
+            ctx.textBaseline = 'top';
+            ctx.fillText(clipped, nx + 4, ny + 3, nw - 8);
+            ctx.restore();
+          }
+        }
       }
 
       stage.appendChild(canvas);
-      stage.appendChild(overlay);
       card.appendChild(stage);
       els.fbCanvasStage.appendChild(card);
     }
@@ -2205,8 +2297,6 @@ async function renderFbPreviewPage() {
     showInlineError(els.fbError, `Preview failed: ${err.message}`);
   }
 }
-
-
 
 async function handleFbPdfSelected(file) {
   showInlineError(els.fbError, '');
