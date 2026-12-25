@@ -1996,32 +1996,32 @@ h2 {
 }
 
 .tally-sticky-inner {
-  padding-top: 8px;
-  padding-bottom: 8px;
+  padding-top: 10px;
+  padding-bottom: 10px;
 }
 
 .tally-slot.tally-slot-hero {
   width: 100%;
   max-width: none;
-  min-height: 62px;
-  padding: 6px 14px;
+  min-height: 108px;
+  padding: 8px 18px;
   border-radius: 14px;
   border: 1px solid var(--border);
   background: linear-gradient(90deg, #f8fafc 0%, #eff6ff 55%, #f0fdf4 100%);
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 18px;
 }
 
 .tally-slot-hero .tally-avatar {
-  width: 56px;
-  height: 56px;
-  flex: 0 0 56px;
+  width: 92px;
+  height: 92px;
+  flex: 0 0 92px;
 }
 
 .tally-slot-hero .tally-img {
-  width: 56px;
-  height: 56px;
+  width: 92px;
+  height: 92px;
   object-fit: contain;
 }
 
@@ -2063,16 +2063,16 @@ h2 {
 
 @media (max-width: 640px) {
   .tally-slot.tally-slot-hero {
-    min-height: 50px;
-    padding: 5px 10px;
-    gap: 10px;
+    min-height: 82px;
+    padding: 6px 12px;
+    gap: 12px;
   }
 
   .tally-slot-hero .tally-avatar,
   .tally-slot-hero .tally-img {
-    width: 44px;
-    height: 44px;
-    flex: 0 0 44px;
+    width: 68px;
+    height: 68px;
+    flex: 0 0 68px;
   }
 
   .tally-slot-hero .tally-quip {
