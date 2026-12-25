@@ -2207,6 +2207,112 @@ async function renderFbPreviewPage() {
 }
 
 
+
+async function handleFbPdfSelected(file) {
+  showInlineError(els.fbError, '');
+  els.fbDoneBanner.classList.add('hidden');
+  if (!file) return;
+  if (!state.libsReady) {
+    showInlineError(els.fbError, 'Place the local libraries in privacy-bridge/lib/ first.');
+    return;
+  }
+
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const pdfDoc = await state.pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+
+    // Extract page sizes & /Rotate via pdf-lib for exact aspect-ratio checks
+    const libDoc = await state.pdfLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+    const libPages = libDoc.getPages();
+    const sizeMap = new Map();
+    libPages.forEach((p, idx) => {
+      const { width, height } = p.getSize();
+      const rot = normalizeRotation(p.getRotation().angle);
+      const dispW = rot === 90 || rot === 270 ? height : width;
+      const dispH = rot === 90 || rot === 270 ? width : height;
+      sizeMap.set(idx + 1, { width, height, rot, dispW, dispH });
+    });
+
+    fbState.pdfBytes = bytes;
+    fbState.pdfDoc = pdfDoc;
+    fbState.numPages = pdfDoc.numPages;
+    fbState.pdfFileName = file.name;
+    fbState.pdfFileStem = getFileStem(file.name);
+    fbState.pageSizesByNum = sizeMap;
+
+    els.fbPdfName.textContent = `${file.name} (${pdfDoc.numPages} page${pdfDoc.numPages === 1 ? '' : 's'})`;
+    els.fbPdfDrop.classList.add('is-loaded');
+    rebuildFeedbackMatches();
+  } catch (err) {
+    showInlineError(els.fbError, `Could not open original PDF: ${err.message}`);
+  }
+}
+
+async function handleFbCsvSelected(file) {
+  showInlineError(els.fbError, '');
+  els.fbDoneBanner.classList.add('hidden');
+  if (!file) return;
+
+  try {
+    const text = await file.text();
+    const map = parseLookupCsv(text);
+    fbState.lookupByPageId = map;
+    fbState.lookupFileName = file.name;
+    els.fbCsvName.textContent = `${file.name} (${map.size} page mapping${map.size === 1 ? '' : 's'})`;
+    els.fbCsvDrop.classList.add('is-loaded');
+    rebuildFeedbackMatches();
+  } catch (err) {
+    showInlineError(els.fbError, `Lookup CSV error: ${err.message}`);
+  }
+}
+
+function applyFeedbackDataToStep3(data, displayName, opts = {}) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.pages)) {
+    throw new Error('feedback.json must be an object containing a "pages" array.');
+  }
+
+  const subMap = new Map();
+  if (Array.isArray(data.submissions)) {
+    for (const s of data.submissions) {
+      const sid = String(s?.submission_id ?? '').trim();
+      if (sid) subMap.set(sid, s);
+    }
+  }
+
+  const pageCount = data.pages.length;
+  fbState.feedbackData = data;
+  fbState.feedbackFileName = displayName || 'feedback.json';
+  fbState.submissionsById = subMap;
+  els.fbJsonName.textContent = opts.fromStep2
+    ? `Ready from Step 2 (${pageCount} page${pageCount === 1 ? '' : 's'})`
+    : `${fbState.feedbackFileName} (${pageCount} page${pageCount === 1 ? '' : 's'})`;
+  els.fbJsonDrop.classList.add('is-loaded');
+  showInlineError(els.fbError, '');
+  rebuildFeedbackMatches();
+  updateFbControls();
+  if (fbState.pdfDoc && fbState.matchedPages.length > 0) {
+    renderFbPreviewPage();
+  }
+}
+
+async function handleFbJsonSelected(file) {
+  showInlineError(els.fbError, '');
+  els.fbDoneBanner.classList.add('hidden');
+  if (!file) return;
+
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
+    if (!data || typeof data !== 'object' || !Array.isArray(data.pages)) {
+      throw new Error('feedback.json must be an object containing a "pages" array.');
+    }
+
+    applyFeedbackDataToStep3(data, file.name, { fromStep2: false });
+  } catch (err) {
+    showInlineError(els.fbError, `feedback.json error: ${err.message}`);
+  }
+}
+
 async function exportAnnotatedPdf() {
   if (!state.libsReady || !fbState.pdfBytes || fbState.matchedPages.length === 0 || fbState.isExporting) {
     return;
