@@ -4043,6 +4043,120 @@ function rubricHasManualReview(rubric) {
 }
 
 const RUBRIC_CONCURRENCY = 3;
+const RUBRIC_CROP_MAX_WIDTH = 1200;
+const RUBRIC_CROP_JPEG_QUALITY = 0.85;
+const RUBRIC_CROP_MARGIN = 0.03;
+const VISUAL_ELEMENT_KEYWORDS = ['graph', 'diagram', 'figure', 'chart', 'table'];
+
+function shouldAttachRubricImage(problem) {
+  const elems = problem?.visual_elements;
+  if (!Array.isArray(elems) || elems.length === 0) return false;
+  return elems.some((el) => {
+    const token = String(el ?? '').trim().toLowerCase();
+    return VISUAL_ELEMENT_KEYWORDS.some((kw) => token === kw || token.includes(kw));
+  });
+}
+
+function computePaddedCropRect(bbox, margin = RUBRIC_CROP_MARGIN) {
+  if (!bbox || typeof bbox !== 'object') return null;
+  const xMin = Number(bbox.x_min);
+  const yMin = Number(bbox.y_min);
+  const xMax = Number(bbox.x_max);
+  const yMax = Number(bbox.y_max);
+  if (![xMin, yMin, xMax, yMax].every(Number.isFinite)) return null;
+  if (xMax <= xMin || yMax <= yMin) return null;
+  const m = Number.isFinite(Number(margin)) && Number(margin) >= 0 ? Number(margin) : 0;
+  return {
+    x_min: Math.max(0, Math.min(1, xMin - m)),
+    y_min: Math.max(0, Math.min(1, yMin - m)),
+    x_max: Math.max(0, Math.min(1, xMax + m)),
+    y_max: Math.max(0, Math.min(1, yMax + m)),
+  };
+}
+
+async function loadImageSourceFromBlob(blob) {
+  if (typeof createImageBitmap === 'function') {
+    const bmp = await createImageBitmap(blob);
+    return {
+      source: bmp,
+      width: bmp.width,
+      height: bmp.height,
+      cleanup: () => {
+        if (typeof bmp.close === 'function') bmp.close();
+      },
+    };
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to decode page image for cropping.'));
+      el.src = url;
+    });
+    return {
+      source: img,
+      width: img.naturalWidth || img.width,
+      height: img.naturalHeight || img.height,
+      cleanup: () => URL.revokeObjectURL(url),
+    };
+  } catch (err) {
+    URL.revokeObjectURL(url);
+    throw err;
+  }
+}
+
+async function cropProblemImageForRubric(problem, sanitizedPageEntry) {
+  const blob = sanitizedPageEntry?.jpegBlob;
+  if (!blob) return null;
+
+  let loaded = null;
+  try {
+    loaded = await loadImageSourceFromBlob(blob);
+    const imgW = loaded.width;
+    const imgH = loaded.height;
+    if (!imgW || !imgH) return null;
+
+    const padded = computePaddedCropRect(problem?.problem_bbox, RUBRIC_CROP_MARGIN) || {
+      x_min: 0,
+      y_min: 0,
+      x_max: 1,
+      y_max: 1,
+    };
+
+    const sx = Math.floor(padded.x_min * imgW);
+    const sy = Math.floor(padded.y_min * imgH);
+    const sw = Math.max(1, Math.min(imgW - sx, Math.ceil((padded.x_max - padded.x_min) * imgW)));
+    const sh = Math.max(1, Math.min(imgH - sy, Math.ceil((padded.y_max - padded.y_min) * imgH)));
+
+    const scale = sw > RUBRIC_CROP_MAX_WIDTH ? RUBRIC_CROP_MAX_WIDTH / sw : 1;
+    const dw = Math.max(1, Math.round(sw * scale));
+    const dh = Math.max(1, Math.round(sh * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = dw;
+    canvas.height = dh;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, dw, dh);
+    ctx.drawImage(loaded.source, sx, sy, sw, sh, 0, 0, dw, dh);
+
+    const dataUrl = canvas.toDataURL('image/jpeg', RUBRIC_CROP_JPEG_QUALITY);
+    const base64 = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
+    if (!base64) return null;
+    return {
+      image_base64: base64,
+      image_mime_type: 'image/jpeg',
+    };
+  } catch (err) {
+    console.warn('cropProblemImageForRubric failed; falling back to text-only:', err);
+    return null;
+  } finally {
+    if (loaded && typeof loaded.cleanup === 'function') {
+      loaded.cleanup();
+    }
+  }
+}
 
 function parseTargetPointsFromText(text) {
   const m = String(text ?? '').match(/\(\s*(\d+(?:\.\d+)?)\s*(?:pts?|points?)\s*\)/i);
@@ -4081,10 +4195,12 @@ function extractUniqueProblemsFromOcrPages(ocrPages) {
   function collectFromPageList(pageList, onlyIfMissing) {
     for (const rawPage of pageList) {
       if (!rawPage || typeof rawPage !== 'object') continue;
+      const pageIndex = pages.indexOf(rawPage);
       const inner =
         rawPage.page_transcription && typeof rawPage.page_transcription === 'object'
           ? rawPage.page_transcription
           : rawPage;
+      const pageIdRef = String(inner.page_id_detected ?? rawPage.page_id_detected ?? rawPage.page_id ?? '').trim();
       if (!Array.isArray(inner.problems)) continue;
 
       for (let idx = 0; idx < inner.problems.length; idx += 1) {
@@ -4111,6 +4227,9 @@ function extractUniqueProblemsFromOcrPages(ocrPages) {
             '',
         ).trim();
 
+        const visualElements = Array.isArray(prob.visual_elements) ? [...prob.visual_elements] : [];
+        const problemBbox = prob.problem_bbox && typeof prob.problem_bbox === 'object' ? { ...prob.problem_bbox } : null;
+
         const existing = byLabel.get(label);
         if (!existing) {
           byLabel.set(label, {
@@ -4118,6 +4237,10 @@ function extractUniqueProblemsFromOcrPages(ocrPages) {
             prompt_text: text,
             canonical_latex: latex,
             target_total_points: parseTargetPointsFromText(text),
+            visual_elements: visualElements,
+            problem_bbox: problemBbox,
+            source_page_id: pageIdRef,
+            source_page_index: pageIndex,
           });
         } else {
           // Prefer longest non-empty problem_text_detected
@@ -4132,6 +4255,14 @@ function extractUniqueProblemsFromOcrPages(ocrPages) {
           if (existing.target_total_points === null) {
             const parsedPts = parseTargetPointsFromText(existing.prompt_text);
             if (parsedPts !== null) existing.target_total_points = parsedPts;
+          }
+          if (existing.visual_elements.length === 0 && visualElements.length > 0) {
+            existing.visual_elements = visualElements;
+          }
+          if (!existing.problem_bbox && problemBbox) {
+            existing.problem_bbox = problemBbox;
+            existing.source_page_id = pageIdRef;
+            existing.source_page_index = pageIndex;
           }
         }
       }
@@ -4306,7 +4437,13 @@ async function ocrSingleImageForRubric(blob, fileName, widthPx = 0, heightPx = 0
   return JSON.parse(bodyText);
 }
 
-async function callGenerateRubricJson({ prompt_text, canonical_latex = '', target_total_points = null }) {
+async function callGenerateRubricJson({
+  prompt_text,
+  canonical_latex = '',
+  target_total_points = null,
+  image_base64 = '',
+  image_mime_type = 'image/jpeg',
+}) {
   const { baseUrl } = getApiConfig();
   const payload = {
     prompt_text: String(prompt_text ?? '').trim(),
@@ -4316,6 +4453,10 @@ async function callGenerateRubricJson({ prompt_text, canonical_latex = '', targe
         ? target_total_points
         : null,
   };
+  if (image_base64) {
+    payload.image_base64 = String(image_base64).replace(/^data:image\/[^;]+;base64,/, '');
+    payload.image_mime_type = image_mime_type || 'image/jpeg';
+  }
   if (!payload.prompt_text) {
     throw new Error('Could not find problem text to send to /generate-rubric.');
   }
@@ -4563,6 +4704,7 @@ async function autoDraftRubricFromPage1(opts = {}) {
     const failedLabels = [];
     let nextIdx = 0;
     let completed = 0;
+    let visualCropCount = 0;
 
     showStatusBanner(
       els.rubricStatusBanner,
@@ -4580,10 +4722,22 @@ async function autoDraftRubricFromPage1(opts = {}) {
 
         const prob = uniqueProblems[i];
         try {
+          let imagePayload = null;
+          if (shouldAttachRubricImage(prob) && liveState.sanitizedPages.length > 0) {
+            const pageMatch =
+              liveState.sanitizedPages.find((sp) => sp.page_id === prob.source_page_id) ||
+              (prob.source_page_index >= 0 ? liveState.sanitizedPages[prob.source_page_index] : null) ||
+              null;
+            if (pageMatch) {
+              imagePayload = await cropProblemImageForRubric(prob, pageMatch);
+              if (imagePayload) visualCropCount += 1;
+            }
+          }
           const parsed = await callGenerateRubricJson({
             prompt_text: prob.prompt_text,
             canonical_latex: prob.canonical_latex,
             target_total_points: prob.target_total_points,
+            ...(imagePayload || {}),
           });
           // Unwrap single rubric if backend wrapped it under { rubric: ... } or { rubrics: { ... } }
           let single = parsed;
@@ -4642,10 +4796,13 @@ async function autoDraftRubricFromPage1(opts = {}) {
       nextTallyState = 'confused';
       nextTallyLine = `Drafted ${okCount} of ${total} rubrics — a couple need a quick manual look.`;
     } else {
+      const cropNote = visualCropCount > 0
+        ? ` (${visualCropCount} drafted from visual crop — double-check graph/diagram answers.)`
+        : '';
       showStatusBanner(
         els.rubricStatusBanner,
         els.rubricStatusText,
-        `Drafted ${okCount} problem rubric${okCount === 1 ? '' : 's'}! Give them a quick look, then click Grade All Pages →.`,
+        `Drafted ${okCount} problem rubric${okCount === 1 ? '' : 's'}!${cropNote} Give them a quick look, then click Grade All Pages →.`,
         false,
       );
       nextTallyState = 'happy';
