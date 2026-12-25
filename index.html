@@ -399,9 +399,14 @@
             <strong>Ready to grade?</strong>
             <p class="hint">Runs instant zero-AI grading, then automatically groups any open-ended responses for review.</p>
           </div>
-          <button id="rubric-grade-all-btn" class="btn btn-primary btn-lg grade-all-btn" type="button" disabled>
-            Grade All Pages →
-          </button>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <button id="rc-run-cluster-btn" class="btn btn-secondary btn-lg" type="button" disabled>
+              Group Similar Answers →
+            </button>
+            <button id="rubric-grade-all-btn" class="btn btn-primary btn-lg grade-all-btn" type="button" disabled>
+              Grade All Pages →
+            </button>
+          </div>
         </div>
       </section>
 
@@ -448,7 +453,10 @@
         </div>
 
         <div id="rc-problem-empty" class="empty-state" style="margin-top: 12px;">
-          Your problem groups will appear here once <code>review_clusters.json</code> is loaded or generated.
+          <div>Your problem groups will appear here once <code>review_clusters.json</code> is loaded or generated.</div>
+          <button id="rc-empty-cluster-btn" class="btn btn-secondary btn-sm" type="button" disabled style="margin-top: 10px;">
+            Group Similar Answers →
+          </button>
         </div>
 
         <div id="rc-problem-pills" class="rc-problem-pills" style="margin-top: 12px;"></div>

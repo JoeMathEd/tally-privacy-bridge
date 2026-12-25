@@ -259,6 +259,8 @@ const els = {
   rubricRawApplyBtn: document.getElementById('rubric-raw-apply-btn'),
   rubricRegradeBtn: document.getElementById('rubric-regrade-btn'),
   rubricClusterBtn: document.getElementById('rubric-cluster-btn'),
+  rcRunClusterBtn: document.getElementById('rc-run-cluster-btn'),
+  rcEmptyClusterBtn: document.getElementById('rc-empty-cluster-btn'),
   rubricGradeAllBtn: document.getElementById('rubric-grade-all-btn'),
   rubricStatusBanner: document.getElementById('rubric-status-banner'),
   rubricStatusText: document.getElementById('rubric-status-text'),
@@ -3043,24 +3045,31 @@ async function handleRcFbSelected(file) {
   }
 }
 
+function applyReviewClustersData(data, displayName = 'review_clusters.json', opts = {}) {
+  const map = parseReviewClustersJson(data);
+  rcState.clustersRaw = data;
+  rcState.clustersFileName = displayName;
+  rcState.problemsMap = map;
+  if (opts.resetActive || !rcState.activeProblemKey || !map.has(rcState.activeProblemKey)) {
+    rcState.activeProblemKey = Array.from(map.keys())[0] ?? null;
+    rcState.activeClusterIndex = 0;
+  }
+  els.rcClustersName.textContent = `${displayName} (${map.size} problem${map.size === 1 ? '' : 's'})`;
+  els.rcClustersDrop.classList.add('is-loaded');
+  updateRcButtons();
+  updateRcProgressUI();
+  renderRcProblemPills();
+  renderRcClusters();
+  return map;
+}
+
 async function handleRcClustersSelected(file) {
   showInlineError(els.rcError, '');
   els.rcApplyStatus.classList.add('hidden');
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    const map = parseReviewClustersJson(data);
-    rcState.clustersRaw = data;
-    rcState.clustersFileName = file.name;
-    rcState.problemsMap = map;
-    if (!rcState.activeProblemKey || !map.has(rcState.activeProblemKey)) {
-      rcState.activeProblemKey = Array.from(map.keys())[0];
-    }
-    els.rcClustersName.textContent = `${file.name} (${map.size} problem${map.size === 1 ? '' : 's'})`;
-    els.rcClustersDrop.classList.add('is-loaded');
-    renderRcProblemPills();
-    renderRcClusters();
-    updateRcButtons();
+    applyReviewClustersData(data, file.name, { fromLiveApi: false });
     const { needsReadCount } = getClusterProgressStats();
     if (needsReadCount > 0) {
       tallySet('confused', `${needsReadCount} scan${needsReadCount === 1 ? '' : 's'} need a quick double-check.`);
@@ -3266,8 +3275,17 @@ function updateLiveControls() {
   els.rubricDraftBtn.textContent = liveState.isDraftingRubric ? 'Drafting…' : 'Draft Rubric with Tally';
   els.rubricRegradeBtn.disabled = !hasOcr || !hasRubric || busy;
   els.rubricRegradeBtn.textContent = liveState.isRegrading ? 'Regrading…' : 'Regrade (Instant, Zero AI)';
-  els.rubricClusterBtn.disabled = !hasOcr || !hasRubric || busy;
+  const canCluster = hasOcr && hasRubric && !busy;
+  els.rubricClusterBtn.disabled = !canCluster;
   els.rubricClusterBtn.textContent = liveState.isClustering ? 'Grouping…' : 'Group Open-Ended Responses';
+  if (els.rcRunClusterBtn) {
+    els.rcRunClusterBtn.disabled = !canCluster;
+    els.rcRunClusterBtn.textContent = liveState.isClustering ? 'Grouping…' : 'Group Similar Answers →';
+  }
+  if (els.rcEmptyClusterBtn) {
+    els.rcEmptyClusterBtn.disabled = !canCluster;
+    els.rcEmptyClusterBtn.textContent = liveState.isClustering ? 'Grouping…' : 'Group Similar Answers →';
+  }
   els.rubricGradeAllBtn.disabled = !hasOcr || !hasRubric || busy;
   els.rubricGradeAllBtn.textContent = liveState.isGradingAll ? 'Grading…' : 'Grade All Pages →';
 
@@ -3693,6 +3711,18 @@ function buildApiOcrPagesPayload(ocrPages = liveState.ocrPages) {
       page_transcription: cleanTr,
     };
   });
+}
+
+const CLUSTER_MIN_OCR_CONF = 0.85;
+const CLUSTER_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+
+function buildClusterRequestBody(ocrPages = liveState.ocrPages, rubricState = liveState.rubric) {
+  return {
+    ocr_pages: buildApiOcrPagesPayload(ocrPages),
+    rubric: buildApiRubricPayload(rubricState),
+    min_ocr_conf: CLUSTER_MIN_OCR_CONF,
+    model: CLUSTER_DEFAULT_MODEL,
+  };
 }
 
 function normalizeRubricData(raw) {
@@ -4889,10 +4919,7 @@ async function runGradeAllPages() {
       const clusterResp = await fetch(`${baseUrl}/cluster`, {
         method: 'POST',
         headers: buildApiHeaders(true),
-        body: JSON.stringify({
-          ocr_pages: buildApiOcrPagesPayload(),
-          rubric: buildApiRubricPayload(),
-        }),
+        body: JSON.stringify(buildClusterRequestBody()),
       });
       const clusterText = await clusterResp.text();
       if (!clusterResp.ok) {
@@ -4901,36 +4928,28 @@ async function runGradeAllPages() {
       const clusterData = JSON.parse(clusterText);
       const clustersPayload = clusterData.review_clusters && typeof clusterData.review_clusters === 'object' ? clusterData.review_clusters : clusterData;
 
-      rcState.clustersRaw = clustersPayload;
-      rcState.clustersFileName = 'review_clusters_live.json';
-      els.rcClustersName.textContent = rcState.clustersFileName;
-      rcState.problemsMap = parseReviewClustersJson(clustersPayload);
-      const firstKey = rcState.problemsMap.keys().next().value ?? null;
-      rcState.activeProblemKey = firstKey;
-      rcState.activeClusterIndex = 0;
+      const map = applyReviewClustersData(clustersPayload, 'review_clusters_live.json', {
+        fromLiveApi: true,
+        resetActive: true,
+      });
 
-      updateRcButtons();
-      updateRcProgressUI();
-      renderRcProblemPills();
-      renderRcClusters();
-
-      const pCount = rcState.problemsMap.size;
+      const pCount = map.size;
       showStatusBanner(
         els.rubricStatusBanner,
         els.rubricStatusText,
         `Graded ${pageCount} page${pageCount === 1 ? '' : 's'} and grouped ${pCount} open-ended problem${pCount === 1 ? '' : 's'}. Review groups below!`,
         false,
       );
-      tallySet('happy', 'All graded! Review your open-ended groups below.');
+      tallySet('happy', `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'} — click a problem to review!`);
       els.rcClustersContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else {
       showStatusBanner(
         els.rubricStatusBanner,
         els.rubricStatusText,
-        `All ${pageCount} page${pageCount === 1 ? '' : 's'} graded automatically! Head to Step 3 to download annotated PDFs.`,
+        `Graded all ${pageCount} page${pageCount === 1 ? '' : 's'}! Download PDFs in Step 3 right away, or click Group Similar Answers → to review faster.`,
         false,
       );
-      tallySet('celebrate', 'Everything graded automatically! Head to Step 3 to download.');
+      tallySet('happy', 'Graded all pages! Want me to group similar answers so you can review faster?');
     }
   } catch (err) {
     showInlineError(els.rubricError, formatApiError(err));
@@ -5148,16 +5167,15 @@ async function runCluster() {
   showInlineError(els.rubricError, '');
   showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, '');
   updateLiveControls();
-  tallySet('thinking', 'Grouping similar open-ended responses…');
+  showInlineError(els.rcError, '');
+  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Grouping similar student responses across problems…', false);
+  tallySet('thinking', 'Grouping similar student responses across problems…');
 
   try {
     const resp = await fetch(`${baseUrl}/cluster`, {
       method: 'POST',
       headers: buildApiHeaders(true),
-      body: JSON.stringify({
-        ocr_pages: buildApiOcrPagesPayload(),
-        rubric: buildApiRubricPayload(),
-      }),
+      body: JSON.stringify(buildClusterRequestBody()),
     });
     const bodyText = await resp.text();
     if (!resp.ok) {
@@ -5166,29 +5184,27 @@ async function runCluster() {
     const data = JSON.parse(bodyText);
     const clustersPayload = data.review_clusters && typeof data.review_clusters === 'object' ? data.review_clusters : data;
 
-    rcState.clustersRaw = clustersPayload;
-    rcState.clustersFileName = 'review_clusters_live.json';
-    els.rcClustersName.textContent = rcState.clustersFileName;
-    rcState.problemsMap = parseReviewClustersJson(clustersPayload);
-    const firstKey = rcState.problemsMap.keys().next().value ?? null;
-    rcState.activeProblemKey = firstKey;
-    rcState.activeClusterIndex = 0;
+    const map = applyReviewClustersData(clustersPayload, 'review_clusters_live.json', {
+      fromLiveApi: true,
+      resetActive: true,
+    });
 
-    updateRcButtons();
-    updateRcProgressUI();
-    renderRcProblemPills();
-    renderRcClusters();
-
-    const pCount = rcState.problemsMap.size;
+    const pCount = map.size;
     showStatusBanner(
       els.rubricStatusBanner,
       els.rubricStatusText,
-      `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'}. Score each group below!`,
+      `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'}. Pick a problem below to review!`,
       false,
     );
-    tallySet('happy', 'Answer groups are ready! Use J/K and 0–5 to fly through them.');
+    tallySet('happy', `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'} — click a problem to review!`);
+    if (els.rcProblemPills) {
+      els.rcProblemPills.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
   } catch (err) {
-    showInlineError(els.rubricError, formatApiError(err));
+    const msg = formatApiError(err);
+    showInlineError(els.rubricError, msg);
+    showInlineError(els.rcError, msg);
+    showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, '', false);
     tallySet('oops', 'Clustering hit a snag — see details below.');
   } finally {
     liveState.isClustering = false;
@@ -5429,6 +5445,8 @@ function bindEvents() {
   els.rubricRawApplyBtn.addEventListener('click', applyRawRubricJson);
   els.rubricRegradeBtn.addEventListener('click', runRegrade);
   els.rubricClusterBtn.addEventListener('click', runCluster);
+  if (els.rcRunClusterBtn) els.rcRunClusterBtn.addEventListener('click', runCluster);
+  if (els.rcEmptyClusterBtn) els.rcEmptyClusterBtn.addEventListener('click', runCluster);
   els.rubricGradeAllBtn.addEventListener('click', runGradeAllPages);
 
   // Step 2 keyboard-first review shortcuts (J/K or arrows, 0-5 score, Enter next)
