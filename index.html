@@ -250,7 +250,7 @@
                 Send Pages to Tally →
               </button>
               <button id="ocr-cancel-btn" class="btn btn-ghost hidden" type="button">
-                Stop
+                Pause / Stop
               </button>
               <button id="ocr-go-step2-btn" class="btn btn-secondary btn-lg hidden" type="button">
                 Go to Step 2: Review &amp; Score →
@@ -271,6 +271,17 @@
 
           <div id="ocr-status-banner" class="ocr-status-banner hidden" role="status" aria-live="polite">
             <span id="ocr-status-text"></span>
+          </div>
+          <div id="ocr-checkpoint-banner" class="ocr-checkpoint-banner hidden" role="status" aria-live="polite">
+            <div class="ocr-checkpoint-meta">
+              <strong id="ocr-checkpoint-title">Saved OCR checkpoint available</strong>
+              <span id="ocr-checkpoint-text" class="muted">Anonymous pages only — zero student names saved.</span>
+            </div>
+            <div class="ocr-checkpoint-actions">
+              <button id="ocr-resume-btn" class="btn btn-primary btn-sm" type="button">Resume saved OCR</button>
+              <button id="ocr-partial-btn" class="btn btn-secondary btn-sm" type="button">Download partial JSON</button>
+              <button id="ocr-clear-checkpoint-btn" class="btn btn-ghost btn-sm" type="button">Clear checkpoint</button>
+            </div>
           </div>
           <p id="ocr-error" class="inline-error hidden" role="alert"></p>
 
@@ -309,7 +320,14 @@
 
             <div id="sanitized-previews-panel" class="sanitized-previews-panel hidden">
               <div class="sanitized-preview-col">
-                <div class="sanitized-preview-label">Sanitized PDF preview</div>
+                <div class="sanitized-preview-label-row">
+                  <div class="sanitized-preview-label">Sanitized PDF preview</div>
+                  <div id="san-thumbs-pager" class="thumb-pager hidden">
+                    <button id="san-thumbs-prev" class="btn btn-ghost btn-xs" type="button">Prev</button>
+                    <span id="san-thumbs-info" class="thumb-pager-info">Showing 0–0 of 0</span>
+                    <button id="san-thumbs-next" class="btn btn-ghost btn-xs" type="button">Next</button>
+                  </div>
+                </div>
                 <div id="sanitized-thumbs-grid" class="sanitized-thumbs-grid"></div>
               </div>
               <div class="sanitized-preview-col">
@@ -650,6 +668,11 @@
 
         <div id="fb-preview-wrap" class="fb-preview-wrap hidden" style="margin-top: 12px;">
           <div id="fb-preview-meta" class="fb-preview-meta"></div>
+          <div id="fb-chunk-pager" class="thumb-pager hidden" style="margin-bottom: 10px;">
+            <button id="fb-chunk-prev" class="btn btn-ghost btn-xs" type="button">Prev pages</button>
+            <span id="fb-chunk-info" class="thumb-pager-info">Showing 0–0 of 0</span>
+            <button id="fb-chunk-next" class="btn btn-ghost btn-xs" type="button">Next pages</button>
+          </div>
           <div id="fb-canvas-stage" class="fb-chunk-thumbs-grid"></div>
         </div>
       </section>

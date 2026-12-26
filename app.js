@@ -287,6 +287,21 @@ const els = {
   fbCarryoverSummary: document.getElementById('fb-carryover-summary'),
   fbReplaceFilesBtn: document.getElementById('fb-replace-files-btn'),
   fbInputsGrid: document.getElementById('fb-inputs-grid'),
+  // v17 scalability / checkpoint / pagination refs
+  ocrCheckpointBanner: document.getElementById('ocr-checkpoint-banner'),
+  ocrCheckpointTitle: document.getElementById('ocr-checkpoint-title'),
+  ocrCheckpointText: document.getElementById('ocr-checkpoint-text'),
+  ocrResumeBtn: document.getElementById('ocr-resume-btn'),
+  ocrPartialBtn: document.getElementById('ocr-partial-btn'),
+  ocrClearCheckpointBtn: document.getElementById('ocr-clear-checkpoint-btn'),
+  sanThumbsPager: document.getElementById('san-thumbs-pager'),
+  sanThumbsPrev: document.getElementById('san-thumbs-prev'),
+  sanThumbsInfo: document.getElementById('san-thumbs-info'),
+  sanThumbsNext: document.getElementById('san-thumbs-next'),
+  fbChunkPager: document.getElementById('fb-chunk-pager'),
+  fbChunkPrev: document.getElementById('fb-chunk-prev'),
+  fbChunkInfo: document.getElementById('fb-chunk-info'),
+  fbChunkNext: document.getElementById('fb-chunk-next'),
   rubricGradeAllBtn: document.getElementById('rubric-grade-all-btn'),
   rubricStatusBanner: document.getElementById('rubric-status-banner'),
   rubricStatusText: document.getElementById('rubric-status-text'),
@@ -1522,6 +1537,13 @@ async function runSanitization() {
         height: heightPt,
       });
 
+      // Recycle decoded canvas bitmap & PDF.js page cache immediately for large stacks
+      offscreen.width = 0;
+      offscreen.height = 0;
+      if (typeof page.cleanup === 'function') {
+        try { page.cleanup(); } catch {}
+      }
+
       csvRows.push({
         submission_id: submissionId,
         page_id: pageId,
@@ -1585,31 +1607,76 @@ async function runSanitization() {
   }
 }
 
-function renderSanitizedStep1Previews(sanitizedPages, csvRows) {
-  if (!els.sanitizedPreviewsPanel || !els.sanitizedThumbsGrid || !els.lookupCsvPreviewWrap) return;
-  els.sanitizedThumbsGrid.innerHTML = '';
-  els.lookupCsvPreviewWrap.innerHTML = '';
+const SAN_THUMBS_PER_PAGE = 12;
+let activeSanThumbUrls = [];
 
-  const pages = Array.isArray(sanitizedPages) ? sanitizedPages : [];
-  if (pages.length === 0) {
-    els.sanitizedPreviewsPanel.classList.add('hidden');
+function revokeSanThumbUrls() {
+  for (const u of activeSanThumbUrls) {
+    try { URL.revokeObjectURL(u); } catch {}
+  }
+  activeSanThumbUrls = [];
+}
+
+function renderSanitizedThumbsPage() {
+  if (!els.sanitizedThumbsGrid) return;
+  revokeSanThumbUrls();
+  els.sanitizedThumbsGrid.innerHTML = '';
+
+  const pages = Array.isArray(state.sanThumbsData) ? state.sanThumbsData : [];
+  const total = pages.length;
+  if (total === 0) {
+    if (els.sanThumbsPager) els.sanThumbsPager.classList.add('hidden');
     return;
   }
 
-  pages.forEach((p) => {
+  const maxPage = Math.max(0, Math.ceil(total / SAN_THUMBS_PER_PAGE) - 1);
+  const pageIdx = Math.max(0, Math.min(maxPage, Number(state.sanThumbsPage) || 0));
+  state.sanThumbsPage = pageIdx;
+  const start = pageIdx * SAN_THUMBS_PER_PAGE;
+  const end = Math.min(total, start + SAN_THUMBS_PER_PAGE);
+
+  for (let i = start; i < end; i += 1) {
+    const p = pages[i];
     const card = document.createElement('div');
     card.className = 'sanitized-thumb-card';
     const img = document.createElement('img');
     img.alt = p.page_id || 'Sanitized page';
     img.loading = 'lazy';
-    img.src = URL.createObjectURL(p.jpegBlob);
+    const url = URL.createObjectURL(p.jpegBlob);
+    activeSanThumbUrls.push(url);
+    img.src = url;
     const cap = document.createElement('div');
     cap.className = 'sanitized-thumb-cap';
     cap.textContent = p.page_id || `P${p.page_offset || ''}`;
     card.appendChild(img);
     card.appendChild(cap);
     els.sanitizedThumbsGrid.appendChild(card);
-  });
+  }
+
+  if (els.sanThumbsPager && els.sanThumbsInfo && els.sanThumbsPrev && els.sanThumbsNext) {
+    els.sanThumbsPager.classList.toggle('hidden', total <= SAN_THUMBS_PER_PAGE);
+    els.sanThumbsInfo.textContent = `Showing ${start + 1}–${end} of ${total} page${total === 1 ? '' : 's'}`;
+    els.sanThumbsPrev.disabled = pageIdx <= 0;
+    els.sanThumbsNext.disabled = pageIdx >= maxPage;
+  }
+}
+
+function renderSanitizedStep1Previews(sanitizedPages, csvRows) {
+  if (!els.sanitizedPreviewsPanel || !els.sanitizedThumbsGrid || !els.lookupCsvPreviewWrap) return;
+  els.lookupCsvPreviewWrap.innerHTML = '';
+
+  const pages = Array.isArray(sanitizedPages) ? sanitizedPages : [];
+  if (pages.length === 0) {
+    state.sanThumbsData = [];
+    state.sanThumbsPage = 0;
+    renderSanitizedThumbsPage();
+    els.sanitizedPreviewsPanel.classList.add('hidden');
+    return;
+  }
+
+  state.sanThumbsData = pages;
+  state.sanThumbsPage = 0;
+  renderSanitizedThumbsPage();
 
   if (Array.isArray(csvRows) && csvRows.length > 0) {
     const table = document.createElement('table');
@@ -2152,8 +2219,23 @@ async function renderFbPreviewPage() {
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   };
 
+  const FB_THUMBS_PER_PAGE = 12;
+  const cTotal = chunk.pages.length;
+  const cMaxPage = Math.max(0, Math.ceil(cTotal / FB_THUMBS_PER_PAGE) - 1);
+  const cPage = Math.max(0, Math.min(cMaxPage, Number(fbState.chunkSubPage) || 0));
+  fbState.chunkSubPage = cPage;
+  const cStart = cPage * FB_THUMBS_PER_PAGE;
+  const cEnd = Math.min(cTotal, cStart + FB_THUMBS_PER_PAGE);
+  const visibleChunkPages = chunk.pages.slice(cStart, cEnd);
+  if (els.fbChunkPager && els.fbChunkInfo && els.fbChunkPrev && els.fbChunkNext) {
+    els.fbChunkPager.classList.toggle('hidden', cTotal <= FB_THUMBS_PER_PAGE);
+    els.fbChunkInfo.textContent = `Showing ${cStart + 1}–${cEnd} of ${cTotal} pages`;
+    els.fbChunkPrev.disabled = cPage <= 0;
+    els.fbChunkNext.disabled = cPage >= cMaxPage;
+  }
+
   try {
-    for (const item of chunk.pages) {
+    for (const item of visibleChunkPages) {
       if (token !== fbState.renderToken) return;
       const visible = getVisibleAnnotations(item.pageData);
       const page = await fbState.pdfDoc.getPage(item.originalPageNumber);
@@ -3475,6 +3557,215 @@ function sendMergedFeedbackToTab2() {
 // =====================================================================
 
 const OCR_CONCURRENCY = 3;
+const OCR_BATCH_SIZE = 40;
+const OCR_MAX_RETRIES = 3;
+const OCR_BASE_BACKOFF_MS = 1000;
+const OCR_CHECKPOINT_DB = 'tally_ocr_checkpoints_v1';
+const OCR_CHECKPOINT_STORE = 'checkpoints';
+const OCR_CHECKPOINT_KEY = 'latest_sanitized_ocr';
+const OCR_CHECKPOINT_LS_KEY = 'tally_ocr_checkpoint_v1';
+
+// Strictly sanitized-only checkpointing: stores ONLY anonymous SUB-xxxx OCR JSON.
+// Never persists student names, original PDF bytes, or lookup_<stem>.csv data.
+function sanitizePageForCheckpoint(pageObj, fallbackIdx) {
+  const src = pageObj && typeof pageObj === 'object' ? pageObj : {};
+  const tr = src.page_transcription && typeof src.page_transcription === 'object' ? src.page_transcription : src;
+  return {
+    sanitized_page_number: Number(src.sanitized_page_number) || (fallbackIdx + 1),
+    page_id: String(src.page_id ?? ''),
+    submission_id: String(src.submission_id ?? ''),
+    rendered_width_px: src.rendered_width_px ?? null,
+    rendered_height_px: src.rendered_height_px ?? null,
+    page_transcription: tr,
+  };
+}
+
+function openCheckpointDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(OCR_CHECKPOINT_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(OCR_CHECKPOINT_STORE)) {
+        db.createObjectStore(OCR_CHECKPOINT_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+  });
+}
+
+async function saveOcrCheckpoint(totalPages, orderedResults) {
+  const safePages = [];
+  const completedIndices = [];
+  for (let i = 0; i < orderedResults.length; i += 1) {
+    if (orderedResults[i]) {
+      completedIndices.push(i);
+      safePages.push(sanitizePageForCheckpoint(orderedResults[i], i));
+    }
+  }
+  const payload = {
+    version: 1,
+    saved_at: new Date().toISOString(),
+    file_stem: String(state.fileStem || 'document'),
+    total_pages: totalPages,
+    completed_indices: completedIndices,
+    pages: safePages,
+  };
+
+  try {
+    const db = await openCheckpointDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(OCR_CHECKPOINT_STORE, 'readwrite');
+      tx.objectStore(OCR_CHECKPOINT_STORE).put(payload, OCR_CHECKPOINT_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    try {
+      localStorage.setItem(OCR_CHECKPOINT_LS_KEY, JSON.stringify(payload));
+    } catch {
+      // Graceful quota-exceeded fallback: keep checkpoint in memory only
+    }
+  }
+  liveState.savedCheckpoint = payload;
+  updateOcrCheckpointBanner();
+}
+
+async function loadOcrCheckpoint() {
+  try {
+    const db = await openCheckpointDb();
+    const rec = await new Promise((resolve, reject) => {
+      const tx = db.transaction(OCR_CHECKPOINT_STORE, 'readonly');
+      const r = tx.objectStore(OCR_CHECKPOINT_STORE).get(OCR_CHECKPOINT_KEY);
+      r.onsuccess = () => resolve(r.result || null);
+      r.onerror = () => reject(r.error);
+    });
+    db.close();
+    if (rec && Array.isArray(rec.pages)) {
+      liveState.savedCheckpoint = rec;
+      return rec;
+    }
+  } catch {
+    // Fallback to localStorage below
+  }
+  try {
+    const raw = localStorage.getItem(OCR_CHECKPOINT_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.pages)) {
+        liveState.savedCheckpoint = parsed;
+        return parsed;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+async function clearOcrCheckpoint() {
+  liveState.savedCheckpoint = null;
+  try {
+    const db = await openCheckpointDb();
+    await new Promise((resolve) => {
+      const tx = db.transaction(OCR_CHECKPOINT_STORE, 'readwrite');
+      tx.objectStore(OCR_CHECKPOINT_STORE).delete(OCR_CHECKPOINT_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+    db.close();
+  } catch {}
+  try {
+    localStorage.removeItem(OCR_CHECKPOINT_LS_KEY);
+  } catch {}
+  updateOcrCheckpointBanner();
+}
+
+function updateOcrCheckpointBanner() {
+  if (!els.ocrCheckpointBanner || !els.ocrCheckpointTitle || !els.ocrCheckpointText) return;
+  const cp = liveState.savedCheckpoint;
+  const count = cp && Array.isArray(cp.pages) ? cp.pages.length : 0;
+  const total = cp ? Number(cp.total_pages) || count : 0;
+  const show = Boolean(count > 0 && !liveState.ocrRunning);
+  els.ocrCheckpointBanner.classList.toggle('hidden', !show);
+  if (show) {
+    els.ocrCheckpointTitle.textContent = `Saved OCR checkpoint: ${count} of ${total} anonymous page${total === 1 ? '' : 's'}`;
+    els.ocrCheckpointText.textContent = `Sanitized SUB-xxxx JSON only (zero student names saved) · ${cp.saved_at ? new Date(cp.saved_at).toLocaleTimeString() : 'saved locally'}`;
+    if (els.ocrResumeBtn) {
+      const canResume = liveState.sanitizedPages.length > 0 && liveState.sanitizedPages.length === total && count < total;
+      els.ocrResumeBtn.disabled = !canResume;
+    }
+  }
+}
+
+function parseRetryAfterMs(headerVal) {
+  if (!headerVal) return null;
+  const sec = Number(headerVal);
+  if (Number.isFinite(sec) && sec >= 0) return Math.min(30000, Math.round(sec * 1000));
+  const dt = Date.parse(headerVal);
+  if (Number.isFinite(dt)) {
+    const diff = dt - Date.now();
+    if (diff > 0) return Math.min(30000, diff);
+  }
+  return null;
+}
+
+function sleepWithSignal(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) {
+      const e = new Error('Aborted');
+      e.name = 'AbortError';
+      reject(e);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      const e = new Error('Aborted');
+      e.name = 'AbortError';
+      reject(e);
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchOcrPageWithRetry(url, form, signal) {
+  const retryableStatuses = new Set([429, 502, 503, 504]);
+  for (let attempt = 0; attempt <= OCR_MAX_RETRIES; attempt += 1) {
+    let resp;
+    try {
+      resp = await fetch(url, {
+        method: 'POST',
+        headers: buildApiHeaders(false),
+        body: form,
+        signal,
+      });
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw err;
+      if (attempt < OCR_MAX_RETRIES) {
+        const delay = OCR_BASE_BACKOFF_MS * (2 ** attempt) + Math.floor(Math.random() * 250);
+        await sleepWithSignal(delay, signal);
+        continue;
+      }
+      throw err;
+    }
+
+    if (resp.ok || !retryableStatuses.has(resp.status) || attempt >= OCR_MAX_RETRIES) {
+      return resp;
+    }
+
+    const retryAfterMs = parseRetryAfterMs(resp.headers.get('Retry-After'));
+    const delay = retryAfterMs ?? (OCR_BASE_BACKOFF_MS * (2 ** attempt) + Math.floor(Math.random() * 250));
+    await sleepWithSignal(delay, signal);
+  }
+  throw new Error('Max retries exceeded for /ocr-page');
+}
 
 const liveState = {
   sanitizedPages: [], // Array<{ page_id, submission_id, page_offset, chunk_index, jpegBlob, width_px, height_px, fileName }>
@@ -3565,6 +3856,7 @@ function updateLiveControls() {
   els.ocrRunBtn.disabled = !hasSanitized || liveState.ocrRunning;
   els.ocrRunBtn.textContent = liveState.ocrRunning ? 'Reading…' : hasOcr ? 'Re-read Pages with Tally' : 'Send Pages to Tally →';
   els.ocrCancelBtn.classList.toggle('hidden', !liveState.ocrRunning);
+  if (liveState.ocrRunning && !liveState.ocrPauseRequested) els.ocrCancelBtn.textContent = 'Pause / Stop';
 
   els.ocrDownloadBtn.disabled = !hasOcr;
   els.rcOcrChip.textContent = hasOcr
@@ -3602,7 +3894,7 @@ function updateLiveControls() {
   }
 }
 
-async function runLiveOcr() {
+async function runLiveOcr(opts = {}) {
   if (liveState.ocrRunning || liveState.sanitizedPages.length === 0) return;
 
   const { baseUrl } = getApiConfig();
@@ -3614,143 +3906,181 @@ async function runLiveOcr() {
 
   try {
     localStorage.setItem(API_URL_STORAGE_KEY, baseUrl);
-  } catch {
-    // Ignore storage errors
+  } catch {}
+
+  const total = liveState.sanitizedPages.length;
+  const totalBatches = Math.max(1, Math.ceil(total / OCR_BATCH_SIZE));
+  const orderedResults = new Array(total);
+  let preCompleted = 0;
+
+  if (opts.resume && liveState.savedCheckpoint && Array.isArray(liveState.savedCheckpoint.pages)) {
+    const cp = liveState.savedCheckpoint;
+    const indices = Array.isArray(cp.completed_indices) ? cp.completed_indices : [];
+    for (let k = 0; k < cp.pages.length; k += 1) {
+      const idx = Number.isInteger(indices[k]) ? indices[k] : k;
+      if (idx >= 0 && idx < total && cp.pages[k]) {
+        orderedResults[idx] = cp.pages[k];
+        preCompleted += 1;
+      }
+    }
   }
 
   liveState.ocrRunning = true;
+  liveState.ocrPauseRequested = false;
   liveState.ocrAbortController = new AbortController();
-  liveState.ocrPages = [];
+  liveState.ocrPages = orderedResults.filter(Boolean);
   showInlineError(els.ocrError, '');
   showStatusBanner(els.ocrStatusBanner, els.ocrStatusText, '');
   els.ocrGoStep2Btn.classList.add('hidden');
   els.ocrProgressWrap.classList.remove('hidden');
+  updateOcrCheckpointBanner();
   updateLiveControls();
 
-  const total = liveState.sanitizedPages.length;
   const workerCount = Math.min(OCR_CONCURRENCY, total);
-  const orderedResults = new Array(total);
-  let nextIndex = 0;
-  let completed = 0;
-  let inFlight = 0;
+  let completed = preCompleted;
   let reviewFlagCount = 0;
   let firstError = null;
+  let currentBatchNum = 1;
   const signal = liveState.ocrAbortController.signal;
 
-  setOcrProgress(0, total, `Sending ${total} page${total === 1 ? '' : 's'} (${workerCount} at a time)…`);
-  tallySet('focused', `Reading ${total} page${total === 1 ? '' : 's'} (${workerCount} at a time)…`);
-
-  async function ocrWorker() {
-    while (true) {
-      if (signal.aborted || firstError) return;
-      const i = nextIndex;
-      nextIndex += 1;
-      if (i >= total) return;
-
-      const p = liveState.sanitizedPages[i];
-      inFlight += 1;
-      setOcrProgress(
-        completed,
-        total,
-        `Reading ${inFlight} page${inFlight === 1 ? '' : 's'} in parallel · ${completed} of ${total} done…`,
-      );
-      const form = new FormData();
-      form.append('file', p.jpegBlob, p.fileName);
-      form.append('page_id', p.page_id);
-      form.append('submission_id', p.submission_id);
-      form.append('page_offset', String(p.page_offset));
-      form.append('width_px', String(p.width_px));
-      form.append('height_px', String(p.height_px));
-
-      let resp;
-      try {
-        resp = await fetch(`${baseUrl}/ocr-page`, {
-          method: 'POST',
-          headers: buildApiHeaders(false),
-          body: form,
-          signal,
-        });
-      } catch (err) {
-        inFlight = Math.max(0, inFlight - 1);
-        if (err && err.name === 'AbortError') return;
-        firstError = firstError || new Error(formatApiError(err));
-        liveState.ocrAbortController.abort();
-        return;
-      }
-
-      const bodyText = await resp.text();
-      if (!resp.ok) {
-        inFlight = Math.max(0, inFlight - 1);
-        firstError = firstError || new Error(formatApiError(null, resp.status, bodyText));
-        liveState.ocrAbortController.abort();
-        return;
-      }
-
-      let data;
-      try {
-        data = JSON.parse(bodyText);
-      } catch {
-        inFlight = Math.max(0, inFlight - 1);
-        firstError = firstError || new Error(`Invalid JSON returned for ${p.page_id}.`);
-        liveState.ocrAbortController.abort();
-        return;
-      }
-
-      const innerTr =
-        data.page_transcription && typeof data.page_transcription === 'object'
-          ? data.page_transcription
-          : data;
-      const detectedPageId = String(innerTr.page_id_detected ?? data.page_id_detected ?? '').trim();
-      const resolvedPageId = detectedPageId || data.page_id || p.page_id;
-      const derivedSubId = detectedPageId
-        ? detectedPageId.replace(/-P\d+$/i, '')
-        : (data.submission_id ?? p.submission_id);
-
-      const normalizedPage = {
-        ...data,
-        sanitized_page_number: data.sanitized_page_number ?? i + 1,
-        page_id: resolvedPageId,
-        submission_id: derivedSubId,
-        rendered_width_px: data.rendered_width_px ?? p.width_px,
-        rendered_height_px: data.rendered_height_px ?? p.height_px,
-      };
-      orderedResults[i] = normalizedPage;
-      inFlight = Math.max(0, inFlight - 1);
-      completed += 1;
-      liveState.ocrPages = orderedResults.filter(Boolean);
-
-      const conf = Number(normalizedPage.ocr_confidence ?? normalizedPage.confidence ?? NaN);
-      const flagged =
-        Boolean(normalizedPage.needs_transcription_review) ||
-        Boolean(normalizedPage.needs_human_review) ||
-        (Number.isFinite(conf) && conf < 0.75);
-      if (flagged) reviewFlagCount += 1;
-
-      const labelText =
-        inFlight > 0
-          ? `Reading ${inFlight} page${inFlight === 1 ? '' : 's'} in parallel · ${completed} of ${total} done…`
-          : `Reading page ${completed} of ${total} complete…`;
-      setOcrProgress(completed, total, labelText);
-      tallySet(completed % 2 === 0 ? 'focused' : 'thinking', labelText);
-    }
-  }
+  setOcrProgress(
+    completed,
+    total,
+    preCompleted > 0
+      ? `Resuming at page ${completed + 1} of ${total} • Batch 1/${totalBatches}`
+      : `Page 0 of ${total} • Batch 1/${totalBatches} (${workerCount} at a time)…`,
+  );
+  tallySet('focused', `Reading ${total - completed} remaining page${total - completed === 1 ? '' : 's'} in batches of ${OCR_BATCH_SIZE}…`);
 
   try {
-    const workers = [];
-    for (let w = 0; w < workerCount; w += 1) {
-      workers.push(ocrWorker());
-    }
-    await Promise.all(workers);
+    for (let batchIdx = 0; batchIdx < totalBatches; batchIdx += 1) {
+      if (liveState.ocrPauseRequested || signal.aborted || firstError) break;
+      currentBatchNum = batchIdx + 1;
+      const bStart = batchIdx * OCR_BATCH_SIZE;
+      const bEnd = Math.min(total, bStart + OCR_BATCH_SIZE);
+      const pendingIndices = [];
+      for (let i = bStart; i < bEnd; i += 1) {
+        if (!orderedResults[i]) pendingIndices.push(i);
+      }
+      if (pendingIndices.length === 0) continue;
 
-    if (firstError) throw firstError;
-    if (signal.aborted) {
-      const abortErr = new Error('Aborted');
-      abortErr.name = 'AbortError';
-      throw abortErr;
+      let cursor = 0;
+      let inFlight = 0;
+
+      async function waveWorker() {
+        while (true) {
+          if (liveState.ocrPauseRequested || signal.aborted || firstError) return;
+          const pos = cursor;
+          cursor += 1;
+          if (pos >= pendingIndices.length) return;
+
+          const i = pendingIndices[pos];
+          const p = liveState.sanitizedPages[i];
+          inFlight += 1;
+          setOcrProgress(
+            completed,
+            total,
+            `Page ${completed} of ${total} • Batch ${currentBatchNum}/${totalBatches} (${inFlight} active)…`,
+          );
+
+          const form = new FormData();
+          form.append('file', p.jpegBlob, p.fileName);
+          form.append('page_id', p.page_id);
+          form.append('submission_id', p.submission_id);
+          form.append('page_offset', String(p.page_offset));
+          form.append('width_px', String(p.width_px));
+          form.append('height_px', String(p.height_px));
+
+          let resp;
+          try {
+            resp = await fetchOcrPageWithRetry(`${baseUrl}/ocr-page`, form, signal);
+          } catch (err) {
+            inFlight = Math.max(0, inFlight - 1);
+            if (err && err.name === 'AbortError') return;
+            firstError = firstError || new Error(formatApiError(err));
+            return;
+          }
+
+          const bodyText = await resp.text();
+          if (!resp.ok) {
+            inFlight = Math.max(0, inFlight - 1);
+            firstError = firstError || new Error(formatApiError(null, resp.status, bodyText));
+            return;
+          }
+
+          let data;
+          try {
+            data = JSON.parse(bodyText);
+          } catch {
+            inFlight = Math.max(0, inFlight - 1);
+            firstError = firstError || new Error(`Invalid JSON returned for ${p.page_id}.`);
+            return;
+          }
+
+          const innerTr = data.page_transcription && typeof data.page_transcription === 'object' ? data.page_transcription : data;
+          const detectedPageId = String(innerTr.page_id_detected ?? data.page_id_detected ?? '').trim();
+          const resolvedPageId = detectedPageId || data.page_id || p.page_id;
+          const derivedSubId = detectedPageId
+            ? detectedPageId.replace(/-P\d+$/i, '')
+            : (data.submission_id ?? p.submission_id);
+
+          const normalizedPage = {
+            ...data,
+            sanitized_page_number: data.sanitized_page_number ?? i + 1,
+            page_id: resolvedPageId,
+            submission_id: derivedSubId,
+            rendered_width_px: data.rendered_width_px ?? p.width_px,
+            rendered_height_px: data.rendered_height_px ?? p.height_px,
+          };
+          orderedResults[i] = normalizedPage;
+          inFlight = Math.max(0, inFlight - 1);
+          completed += 1;
+          liveState.ocrPages = orderedResults.filter(Boolean);
+
+          const conf = Number(normalizedPage.ocr_confidence ?? normalizedPage.confidence ?? NaN);
+          const flagged =
+            Boolean(normalizedPage.needs_transcription_review) ||
+            Boolean(normalizedPage.needs_human_review) ||
+            (Number.isFinite(conf) && conf < 0.75);
+          if (flagged) reviewFlagCount += 1;
+
+          const labelText = `Page ${completed} of ${total} • Batch ${currentBatchNum}/${totalBatches}`;
+          setOcrProgress(completed, total, labelText);
+          if (completed % 5 === 0) {
+            saveOcrCheckpoint(total, orderedResults);
+          }
+          tallySet(completed % 2 === 0 ? 'focused' : 'thinking', labelText);
+        }
+      }
+
+      const workers = [];
+      for (let w = 0; w < Math.min(workerCount, pendingIndices.length); w += 1) {
+        workers.push(waveWorker());
+      }
+      await Promise.all(workers);
+      await saveOcrCheckpoint(total, orderedResults);
     }
 
-    liveState.ocrPages = orderedResults;
-    setOcrProgress(total, total, `Finished reading ${total} page${total === 1 ? '' : 's'}.`);
+    if (liveState.ocrPauseRequested) {
+      await saveOcrCheckpoint(total, orderedResults);
+      showStatusBanner(
+        els.ocrStatusBanner,
+        els.ocrStatusText,
+        `Paused at ${completed} of ${total} pages. Anonymous checkpoint saved — click Resume saved OCR anytime.`,
+        true,
+      );
+      tallySet('idle', `Paused at ${completed}/${total} pages — checkpoint saved!`);
+      return;
+    }
+
+    if (firstError) {
+      await saveOcrCheckpoint(total, orderedResults);
+      throw firstError;
+    }
+
+    liveState.ocrPages = orderedResults.filter(Boolean);
+    await clearOcrCheckpoint();
+    setOcrProgress(total, total, `Finished reading ${total} page${total === 1 ? '' : 's'} • ${totalBatches} batch${totalBatches === 1 ? '' : 'es'}.`);
     els.ocrGoStep2Btn.classList.remove('hidden');
 
     const hasRubricLoaded = Boolean(liveState.rubric && Array.isArray(liveState.rubric.problems) && liveState.rubric.problems.length > 0);
@@ -3797,28 +4127,31 @@ async function runLiveOcr() {
     }
   } catch (err) {
     if (err && err.name === 'AbortError') {
+      await saveOcrCheckpoint(total, orderedResults);
       showStatusBanner(
         els.ocrStatusBanner,
         els.ocrStatusText,
-        `Stopped after reading ${liveState.ocrPages.length} of ${total} page${total === 1 ? '' : 's'}.`,
+        `Paused after reading ${liveState.ocrPages.length} of ${total} page${total === 1 ? '' : 's'}. Checkpoint saved.`,
         true,
       );
-      tallySet('idle', 'Stopped OCR. You can restart whenever you’re ready.');
+      tallySet('idle', 'Paused OCR — checkpoint saved so you can resume anytime.');
     } else {
-      showInlineError(els.ocrError, err.message);
-      tallySet('oops', 'Ran into an issue reading those pages — see details below.');
+      showInlineError(els.ocrError, `${err.message} (Saved ${completed} of ${total} pages in checkpoint.)`);
+      tallySet('oops', 'Hit a snag — progress is saved so you can resume.');
     }
   } finally {
     liveState.ocrRunning = false;
+    liveState.ocrPauseRequested = false;
     liveState.ocrAbortController = null;
+    updateOcrCheckpointBanner();
     updateLiveControls();
   }
 }
 
 function cancelLiveOcr() {
-  if (liveState.ocrAbortController) {
-    liveState.ocrAbortController.abort();
-  }
+  liveState.ocrPauseRequested = true;
+  if (els.ocrCancelBtn) els.ocrCancelBtn.textContent = 'Pausing…';
+  tallySet('idle', 'Finishing in-flight pages and saving checkpoint…');
 }
 
 function downloadOcrJson() {
@@ -5596,6 +5929,35 @@ async function runRegrade() {
   }
 }
 
+function buildSingleProblemClusterBody(problemLabel, rubricEntry, ocrPages = liveState.ocrPages) {
+  const target = String(problemLabel ?? '').trim().toLowerCase();
+  const apiPages = buildApiOcrPagesPayload(ocrPages);
+  const filteredPages = [];
+  for (const page of apiPages) {
+    const tr = page.page_transcription;
+    if (tr && Array.isArray(tr.problems)) {
+      const matchingProbs = tr.problems.filter((pr) => {
+        const pl = String(pr?.problem_label ?? pr?.problem_id ?? '').trim().toLowerCase();
+        return !target || !pl || pl === target;
+      });
+      if (matchingProbs.length > 0) {
+        filteredPages.push({
+          sanitized_page_number: page.sanitized_page_number,
+          page_transcription: { ...tr, problems: matchingProbs },
+        });
+      }
+    } else {
+      filteredPages.push(page);
+    }
+  }
+  return {
+    ocr_pages: filteredPages.length > 0 ? filteredPages : apiPages,
+    rubric: { rubrics: { [problemLabel]: rubricEntry } },
+    min_ocr_conf: CLUSTER_MIN_OCR_CONF,
+    model: CLUSTER_DEFAULT_MODEL,
+  };
+}
+
 async function runCluster() {
   if (liveState.isClustering) return;
   const { baseUrl } = getApiConfig();
@@ -5612,38 +5974,81 @@ async function runCluster() {
 
   liveState.isClustering = true;
   showInlineError(els.rubricError, '');
-  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, '');
-  updateLiveControls();
   showInlineError(els.rcError, '');
-  showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, 'Grouping similar student responses across problems…', false);
-  tallySet('thinking', 'Grouping similar student responses across problems…');
+  updateLiveControls();
+
+  const fullRubric = buildApiRubricPayload();
+  const rubricEntries = Object.entries(fullRubric.rubrics || {});
+  const totalProbs = rubricEntries.length;
+  const mergedProblems = {};
+  const failedLabels = [];
+  let succeededCount = 0;
 
   try {
-    const resp = await fetch(`${baseUrl}/cluster`, {
-      method: 'POST',
-      headers: buildApiHeaders(true),
-      body: JSON.stringify(buildClusterRequestBody()),
-    });
-    const bodyText = await resp.text();
-    if (!resp.ok) {
-      throw new Error(formatApiError(null, resp.status, bodyText));
+    if (totalProbs === 0) {
+      throw new Error('No rubric problems found to cluster.');
     }
-    const data = JSON.parse(bodyText);
-    const clustersPayload = data.review_clusters && typeof data.review_clusters === 'object' ? data.review_clusters : data;
 
-    const map = applyReviewClustersData(clustersPayload, 'review_clusters_live.json', {
+    for (let idx = 0; idx < totalProbs; idx += 1) {
+      const [label, entry] = rubricEntries[idx];
+      const msg = `Clustering problem ${idx + 1} of ${totalProbs} (${label})…`;
+      showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, msg, false);
+      tallySet('thinking', msg);
+
+      try {
+        const resp = await fetch(`${baseUrl}/cluster`, {
+          method: 'POST',
+          headers: buildApiHeaders(true),
+          body: JSON.stringify(buildSingleProblemClusterBody(label, entry, liveState.ocrPages)),
+        });
+        const bodyText = await resp.text();
+        if (!resp.ok) {
+          throw new Error(formatApiError(null, resp.status, bodyText));
+        }
+        const data = JSON.parse(bodyText);
+        const payload = data.review_clusters && typeof data.review_clusters === 'object' ? data.review_clusters : data;
+
+        if (payload && payload.problems && typeof payload.problems === 'object') {
+          Object.assign(mergedProblems, payload.problems);
+          succeededCount += 1;
+        } else if (payload && (Array.isArray(payload.clusters) || Array.isArray(payload.assignments))) {
+          mergedProblems[label] = {
+            problem_label: payload.problem_label ?? label,
+            clusters: Array.isArray(payload.clusters) ? payload.clusters : [],
+            assignments: Array.isArray(payload.assignments) ? payload.assignments : [],
+          };
+          succeededCount += 1;
+        }
+      } catch (probErr) {
+        console.warn(`Cluster failed for problem ${label}:`, probErr);
+        failedLabels.push(label);
+      }
+    }
+
+    if (succeededCount === 0) {
+      throw new Error(`All ${totalProbs} problem clustering requests failed — check your API settings.`);
+    }
+
+    const map = applyReviewClustersData({ problems: mergedProblems }, 'review_clusters_live.json', {
       fromLiveApi: true,
       resetActive: true,
     });
 
     const pCount = map.size;
-    showStatusBanner(
-      els.rubricStatusBanner,
-      els.rubricStatusText,
-      `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'}. Pick a problem below to review!`,
-      false,
-    );
-    tallySet('happy', `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'} — click a problem to review!`);
+    if (failedLabels.length > 0) {
+      const warnMsg = `Grouped ${pCount} of ${totalProbs} problems (skipped: ${failedLabels.join(', ')}). Pick a problem below to review!`;
+      showStatusBanner(els.rubricStatusBanner, els.rubricStatusText, warnMsg, true);
+      showInlineError(els.rcError, `Note: clustering failed for problem${failedLabels.length === 1 ? '' : 's'} ${failedLabels.join(', ')}. Other groups loaded cleanly.`);
+      tallySet('confused', `Grouped ${pCount} of ${totalProbs} problems — a few skipped, see note.`);
+    } else {
+      showStatusBanner(
+        els.rubricStatusBanner,
+        els.rubricStatusText,
+        `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'}. Pick a problem below to review!`,
+        false,
+      );
+      tallySet('happy', `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'} — click a problem to review!`);
+    }
     if (els.rubricGoStep3Btn && fbState.feedbackData) {
       els.rubricGoStep3Btn.classList.remove('hidden');
     }
@@ -5661,6 +6066,7 @@ async function runCluster() {
     updateLiveControls();
   }
 }
+
 
 function bindEvents() {
   // Advanced Drawer (API settings, Show Tally, state export/load)
@@ -5825,6 +6231,7 @@ function bindEvents() {
   els.fbPrevPageBtn.addEventListener('click', () => {
     if (fbState.previewIndex > 0) {
       fbState.previewIndex -= 1;
+      fbState.chunkSubPage = 0;
       updateFbControls();
       renderFbPreviewPage();
     }
@@ -5833,6 +6240,7 @@ function bindEvents() {
     const chunks = getFbStudentChunks();
     if (fbState.previewIndex < chunks.length - 1) {
       fbState.previewIndex += 1;
+      fbState.chunkSubPage = 0;
       updateFbControls();
       renderFbPreviewPage();
     }
@@ -5899,6 +6307,49 @@ function bindEvents() {
   if (els.rcRunClusterBtn) els.rcRunClusterBtn.addEventListener('click', runCluster);
   if (els.rcEmptyClusterBtn) els.rcEmptyClusterBtn.addEventListener('click', runCluster);
   els.rubricGradeAllBtn.addEventListener('click', runGradeAllPages);
+  if (els.ocrResumeBtn) {
+    els.ocrResumeBtn.addEventListener('click', () => runLiveOcr({ resume: true }));
+  }
+  if (els.ocrPartialBtn) {
+    els.ocrPartialBtn.addEventListener('click', () => {
+      if (liveState.savedCheckpoint && Array.isArray(liveState.savedCheckpoint.pages)) {
+        const blob = new Blob([JSON.stringify({ schema_version: '1.0', partial: true, ...liveState.savedCheckpoint }, null, 2)], { type: 'application/json' });
+        triggerDownload(URL.createObjectURL(blob), `ocr_partial_${state.fileStem || 'document'}.json`);
+      } else {
+        downloadOcrJson();
+      }
+    });
+  }
+  if (els.ocrClearCheckpointBtn) {
+    els.ocrClearCheckpointBtn.addEventListener('click', () => {
+      clearOcrCheckpoint();
+      tallySet('idle', 'Cleared saved OCR checkpoint.');
+    });
+  }
+  if (els.sanThumbsPrev) {
+    els.sanThumbsPrev.addEventListener('click', () => {
+      state.sanThumbsPage = Math.max(0, (Number(state.sanThumbsPage) || 0) - 1);
+      renderSanitizedThumbsPage();
+    });
+  }
+  if (els.sanThumbsNext) {
+    els.sanThumbsNext.addEventListener('click', () => {
+      state.sanThumbsPage = (Number(state.sanThumbsPage) || 0) + 1;
+      renderSanitizedThumbsPage();
+    });
+  }
+  if (els.fbChunkPrev) {
+    els.fbChunkPrev.addEventListener('click', () => {
+      fbState.chunkSubPage = Math.max(0, (Number(fbState.chunkSubPage) || 0) - 1);
+      renderFbPreviewPage();
+    });
+  }
+  if (els.fbChunkNext) {
+    els.fbChunkNext.addEventListener('click', () => {
+      fbState.chunkSubPage = (Number(fbState.chunkSubPage) || 0) + 1;
+      renderFbPreviewPage();
+    });
+  }
   if (els.rubricGoStep3Btn) {
     els.rubricGoStep3Btn.addEventListener('click', () => switchTab('feedback'));
   }
@@ -5994,3 +6445,4 @@ updateRcButtons();
 updateLiveControls();
 renderRubricEditor();
 initLibraries();
+loadOcrCheckpoint().then(() => updateOcrCheckpointBanner());

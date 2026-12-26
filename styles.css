@@ -2413,3 +2413,70 @@ h2 {
   height: auto;
   display: block;
 }
+
+
+/* ===================================================================== */
+/* Large-PDF Scalability, Pagination & Checkpoint Banner (v11 / v21)     */
+/* ===================================================================== */
+
+.sanitized-preview-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.sanitized-preview-label-row .sanitized-preview-label {
+  margin-bottom: 0;
+}
+
+.thumb-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.thumb-pager-info {
+  font-size: 0.74rem;
+  color: var(--muted, #475569);
+  white-space: nowrap;
+}
+
+.btn-xs {
+  padding: 2px 8px;
+  font-size: 0.74rem;
+  line-height: 1.3;
+  border-radius: 6px;
+}
+
+.ocr-checkpoint-banner {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #eff6ff;
+  border: 1px solid #93c5fd;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ocr-checkpoint-meta strong {
+  display: block;
+  font-size: 0.88rem;
+  color: #1e3a8a;
+}
+
+.ocr-checkpoint-meta .muted {
+  font-size: 0.78rem;
+}
+
+.ocr-checkpoint-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
