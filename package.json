@@ -1,0 +1,5 @@
+{
+  "name": "tally-privacy-bridge",
+  "private": true,
+  "type": "module"
+}
