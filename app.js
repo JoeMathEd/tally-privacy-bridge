@@ -2031,6 +2031,7 @@ function getVisibleAnnotations(pageData) {
   const rawList = Array.isArray(pageData?.annotations) ? pageData.annotations : [];
   const normalized = [];
   for (const raw of rawList) {
+    if (!raw || raw._suppressed_duplicate) continue;
     const ann = normalizeAnnotation(raw);
     if (!ann) continue;
     const style = getAnnotationStyle(ann);
@@ -2119,9 +2120,23 @@ function rebuildFeedbackMatches() {
 
     const sizeInfo = fbState.pageSizesByNum.get(origNum);
     let aspectRatioDiff = null;
-    const rw = Number(pageData.rendered_width_px);
-    const rh = Number(pageData.rendered_height_px);
-    if (sizeInfo && Number.isFinite(rw) && Number.isFinite(rh) && rw > 0 && rh > 0) {
+    let rw = Number(pageData.rendered_width_px);
+    let rh = Number(pageData.rendered_height_px);
+    // Fall back to Step 1 OCR page dimensions when feedback.json carries missing or 1x1 sentinel values.
+    if (!(Number.isFinite(rw) && Number.isFinite(rh) && rw > 1 && rh > 1) && Array.isArray(liveState.ocrPages)) {
+      const ocrMatch = liveState.ocrPages.find(
+        (op) => String(op?.page_id ?? op?.page_id_detected ?? '').trim() === pageId
+      );
+      if (ocrMatch) {
+        const orw = Number(ocrMatch.rendered_width_px);
+        const orh = Number(ocrMatch.rendered_height_px);
+        if (Number.isFinite(orw) && Number.isFinite(orh) && orw > 1 && orh > 1) {
+          rw = orw;
+          rh = orh;
+        }
+      }
+    }
+    if (sizeInfo && Number.isFinite(rw) && Number.isFinite(rh) && rw > 1 && rh > 1) {
       const pdfAspect = sizeInfo.dispW / sizeInfo.dispH;
       const jsonAspect = rw / rh;
       aspectRatioDiff = Math.abs(pdfAspect - jsonAspect) / pdfAspect;
@@ -2973,6 +2988,7 @@ function saveReviewStateToStorage() {
   } catch {
     els.rcAutosaveStatus.textContent = 'Autosave unavailable in this browser context';
   }
+  updateRcButtons();
 }
 
 function loadReviewStateFromStorage() {
@@ -3011,9 +3027,11 @@ function parseReviewClustersJson(data) {
     for (const [rawKey, entry] of Object.entries(data.problems)) {
       if (!entry || typeof entry !== 'object') continue;
       const key = normalizeProblemLabelKey(rawKey);
+      const rawMax = Number(entry.max_points ?? entry.points_max ?? entry.points_possible);
       map.set(key, {
         key,
         problemLabel: String(entry.problem_label ?? rawKey).trim(),
+        maxPoints: Number.isFinite(rawMax) && rawMax > 0 ? rawMax : null,
         clusters: Array.isArray(entry.clusters) ? entry.clusters : [],
         assignments: Array.isArray(entry.assignments) ? entry.assignments : [],
       });
@@ -3022,9 +3040,11 @@ function parseReviewClustersJson(data) {
     // Shape B: single-problem { problem_label?, clusters: [...], assignments: [...] }
     const label = String(data.problem_label ?? data.problem ?? '1').trim();
     const key = normalizeProblemLabelKey(label) || '1';
+    const rawMax = Number(data.max_points ?? data.points_max ?? data.points_possible);
     map.set(key, {
       key,
       problemLabel: label,
+      maxPoints: Number.isFinite(rawMax) && rawMax > 0 ? rawMax : null,
       clusters: Array.isArray(data.clusters) ? data.clusters : [],
       assignments: Array.isArray(data.assignments) ? data.assignments : [],
     });
@@ -3039,22 +3059,43 @@ function parseReviewClustersJson(data) {
 }
 
 function inferMaxPointsForProblem(problemKey) {
-  if (!rcState.feedbackData || !Array.isArray(rcState.feedbackData.pages)) return null;
-  const target = normalizeProblemLabelKey(problemKey).toLowerCase();
-  for (const page of rcState.feedbackData.pages) {
-    const anns = Array.isArray(page?.annotations) ? page.annotations : [];
-    for (const ann of anns) {
-      if (!ann || typeof ann !== 'object') continue;
-      const annProb = normalizeProblemLabelKey(ann.problem_label ?? ann.problem ?? '').toLowerCase();
-      const status = String(ann.status ?? '').toLowerCase();
-      const badge = String(ann.badge_label ?? '').toUpperCase();
-      if (annProb === target && (status === 'unverified' || badge === 'REVIEW')) {
-        const mp = Number(ann.max_points ?? ann.points_possible);
-        if (Number.isFinite(mp) && mp > 0) return mp;
+  const normKey = normalizeProblemLabelKey(problemKey);
+  const target = normKey.toLowerCase();
+  let best = 0;
+
+  const probEntry = rcState.problemsMap.get(normKey);
+  if (probEntry && Number.isFinite(probEntry.maxPoints) && probEntry.maxPoints > best) {
+    best = probEntry.maxPoints;
+  }
+
+  const fb = rcState.feedbackData || fbState.feedbackData;
+  if (fb && Array.isArray(fb.pages)) {
+    for (const page of fb.pages) {
+      const anns = Array.isArray(page?.annotations) ? page.annotations : [];
+      for (const ann of anns) {
+        if (!ann || typeof ann !== 'object') continue;
+        const annProb = normalizeProblemLabelKey(ann.problem_label ?? ann.problem ?? '').toLowerCase();
+        if (annProb !== target) continue;
+        const mp = Number(ann.points_max ?? ann.max_points ?? ann.points_possible);
+        if (Number.isFinite(mp) && mp > best) best = mp;
       }
     }
   }
-  return null;
+
+  // Ensure inferred max is at least the highest teacher-entered cluster or override score for this problem.
+  const prefix = `${normKey}::`;
+  for (const [k, ed] of Object.entries(rcState.clusterEdits || {})) {
+    if (!k.startsWith(prefix)) continue;
+    const p = Number(ed?.points);
+    if (ed?.points !== '' && Number.isFinite(p) && p > best) best = p;
+  }
+  for (const [k, ov] of Object.entries(rcState.studentOverrides || {})) {
+    if (!k.startsWith(prefix)) continue;
+    const p = Number(ov?.points);
+    if (ov?.points !== '' && Number.isFinite(p) && p > best) best = p;
+  }
+
+  return best > 0 ? best : null;
 }
 
 function getClusterEditKey(problemKey, clusterId) {
@@ -3067,16 +3108,27 @@ function getStudentOverrideKey(problemKey, submissionId) {
 
 function updateRcButtons() {
   const hasClusters = rcState.problemsMap.size > 0;
-  const editCount = Object.keys(rcState.clusterEdits || {}).length;
-  const ovCount = Object.keys(rcState.studentOverrides || {}).length;
+  const editCount = Object.values(rcState.clusterEdits || {}).filter(
+    (e) => e && ((e.points !== '' && e.points !== null && e.points !== undefined) || String(e.feedback ?? '').trim() !== '')
+  ).length;
+  const ovCount = Object.values(rcState.studentOverrides || {}).filter(
+    (o) => o && ((o.points !== '' && o.points !== null && o.points !== undefined) || String(o.note ?? '').trim() !== '')
+  ).length;
   const hasAnyEdits = editCount > 0 || ovCount > 0;
   const hasFeedback = Boolean(rcState.feedbackData || fbState.feedbackData);
   const canSave = hasFeedback && (hasClusters || hasAnyEdits);
-  els.rcExportStateBtn.disabled = !hasClusters && !hasAnyEdits;
-  els.rcDownloadFbBtn.disabled = !canSave;
-  els.rcSendToFbBtn.disabled = !canSave;
-  if (hasAnyEdits && els.rcApplyStatus && els.rcApplyStatusText && els.rcApplyStatus.classList.contains('hidden')) {
-    els.rcApplyStatusText.textContent = `Saved locally: ${editCount} group grade${editCount === 1 ? '' : 's'}, ${ovCount} student override${ovCount === 1 ? '' : 's'}.`;
+  if (els.rcExportStateBtn) els.rcExportStateBtn.disabled = !hasClusters && !hasAnyEdits;
+  if (els.rcDownloadFbBtn) els.rcDownloadFbBtn.disabled = !canSave;
+  if (els.rcSendToFbBtn) {
+    els.rcSendToFbBtn.disabled = !canSave;
+    els.rcSendToFbBtn.textContent = hasAnyEdits
+      ? 'Update student grades & go to Step 3 →'
+      : 'Go to Step 3 →';
+  }
+  if (hasAnyEdits && els.rcApplyStatus && els.rcApplyStatusText) {
+    els.rcApplyStatusText.textContent = canSave
+      ? `Saved locally: ${editCount} group grade${editCount === 1 ? '' : 's'}, ${ovCount} student override${ovCount === 1 ? '' : 's'}. Click "Update student grades & go to Step 3 →" to apply.`
+      : `Saved locally: ${editCount} group grade${editCount === 1 ? '' : 's'}, ${ovCount} student override${ovCount === 1 ? '' : 's'}.`;
     els.rcApplyStatus.classList.remove('hidden');
   }
 }
@@ -3170,15 +3222,30 @@ function buildQuickScoreValues(inferredMax) {
   if (inferredMax === null || !Number.isFinite(inferredMax) || inferredMax <= 0) {
     return [0, 1, 2, 3];
   }
-  if (inferredMax <= 5) {
+  if (Math.abs(inferredMax - 1) < 1e-9) {
+    return [0, 0.5, 1];
+  }
+  if (inferredMax > 1 && inferredMax <= 10) {
     const vals = [];
-    for (let v = 0; v <= inferredMax; v += inferredMax <= 2 ? 0.5 : 1) {
-      vals.push(Number(v.toFixed(2)));
+    const topInt = Math.floor(inferredMax);
+    for (let v = 0; v <= topInt; v += 1) {
+      vals.push(v);
     }
-    if (vals[vals.length - 1] !== inferredMax) vals.push(inferredMax);
+    const cleanMax = Number(inferredMax.toFixed(2));
+    if (Math.abs(cleanMax - topInt) > 1e-9) {
+      vals.push(cleanMax);
+    }
     return vals;
   }
-  return [0, Math.round(inferredMax * 0.5 * 2) / 2, inferredMax];
+  // Cap large maxPts (> 10) cleanly to avoid overflowing the card.
+  return [0, Math.round(inferredMax * 0.5 * 2) / 2, Number(inferredMax.toFixed(2))];
+}
+
+function formatQuickScoreLabel(val, maxPts) {
+  if (maxPts !== null && Math.abs(maxPts - 1) < 1e-9 && Math.abs(val - 0.5) < 1e-9) {
+    return '1/2';
+  }
+  return formatScoreNum(val);
 }
 
 function triggerTallyForClusterScore(cluster, pointsNum, inferredMax) {
@@ -3323,9 +3390,14 @@ function renderRcClusters() {
     const quickVals = buildQuickScoreValues(inferredMax);
 
     const syncScoredUI = () => {
-      card.classList.toggle('is-scored', edit.points !== '');
+      const rawVal = String(edit.points ?? '').trim();
+      const numVal = rawVal !== '' ? Number(rawVal) : NaN;
+      const hasNum = rawVal !== '' && Number.isFinite(numVal);
+      card.classList.toggle('is-scored', rawVal !== '');
       pillRow.querySelectorAll('.score-pill-btn').forEach((btn) => {
-        btn.classList.toggle('is-selected', edit.points !== '' && Number(btn.dataset.val) === Number(edit.points));
+        const isMatch = hasNum && Math.abs(Number(btn.dataset.val) - numVal) < 1e-9;
+        btn.classList.toggle('is-selected', isMatch);
+        btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
       });
       updateRcProgressUI();
     };
@@ -3335,8 +3407,10 @@ function renderRcClusters() {
       pill.type = 'button';
       pill.className = 'score-pill-btn';
       pill.dataset.val = String(val);
-      pill.textContent = formatScoreNum(val);
-      if (edit.points !== '' && Number(edit.points) === val) pill.classList.add('is-selected');
+      pill.textContent = formatQuickScoreLabel(val, inferredMax);
+      const isInitMatch = String(edit.points ?? '').trim() !== '' && Number.isFinite(Number(edit.points)) && Math.abs(Number(edit.points) - val) < 1e-9;
+      if (isInitMatch) pill.classList.add('is-selected');
+      pill.setAttribute('aria-pressed', isInitMatch ? 'true' : 'false');
       pill.addEventListener('click', (e) => {
         e.stopPropagation();
         rcState.activeClusterIndex = clusterIdx;
@@ -3444,6 +3518,9 @@ function renderRcClusters() {
       const ovRow = document.createElement('div');
       ovRow.className = 'rc-override-row';
 
+      const ovPtsWrap = document.createElement('div');
+      ovPtsWrap.className = 'rc-override-pts-wrap';
+
       const ovPts = document.createElement('input');
       ovPts.type = 'number';
       ovPts.step = '0.25';
@@ -3451,10 +3528,47 @@ function renderRcClusters() {
       if (inferredMax !== null) ovPts.max = String(inferredMax);
       ovPts.placeholder = 'Override pts';
       ovPts.value = ov.points;
+
+      const ovPillRow = document.createElement('div');
+      ovPillRow.className = 'quick-score-pills quick-score-pills--inline';
+
+      const syncOverridePills = () => {
+        const rawVal = String(ov.points ?? '').trim();
+        const numVal = rawVal !== '' ? Number(rawVal) : NaN;
+        const hasNum = rawVal !== '' && Number.isFinite(numVal);
+        ovPillRow.querySelectorAll('.score-pill-btn').forEach((btn) => {
+          const isMatch = hasNum && Math.abs(Number(btn.dataset.val) - numVal) < 1e-9;
+          btn.classList.toggle('is-selected', isMatch);
+          btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+        });
+      };
+
+      for (const val of quickVals) {
+        const ovPill = document.createElement('button');
+        ovPill.type = 'button';
+        ovPill.className = 'score-pill-btn score-pill-btn--compact';
+        ovPill.dataset.val = String(val);
+        ovPill.textContent = formatQuickScoreLabel(val, inferredMax);
+        const isInitMatch = String(ov.points ?? '').trim() !== '' && Number.isFinite(Number(ov.points)) && Math.abs(Number(ov.points) - val) < 1e-9;
+        if (isInitMatch) ovPill.classList.add('is-selected');
+        ovPill.setAttribute('aria-pressed', isInitMatch ? 'true' : 'false');
+        ovPill.addEventListener('click', (e) => {
+          e.stopPropagation();
+          ov.points = String(val);
+          ovPts.value = String(val);
+          syncOverridePills();
+          saveReviewStateToStorage();
+        });
+        ovPillRow.appendChild(ovPill);
+      }
+
       ovPts.addEventListener('input', () => {
         ov.points = ovPts.value;
+        syncOverridePills();
         saveReviewStateToStorage();
       });
+
+      ovPtsWrap.append(ovPts, ovPillRow);
 
       const ovNote = document.createElement('input');
       ovNote.type = 'text';
@@ -3465,7 +3579,7 @@ function renderRcClusters() {
         saveReviewStateToStorage();
       });
 
-      ovRow.append(ovPts, ovNote);
+      ovRow.append(ovPtsWrap, ovNote);
       row.appendChild(ovRow);
       listDiv.appendChild(row);
     }
@@ -3514,11 +3628,29 @@ function buildMergedFeedbackJson() {
       const note = (sOv.note || cEdit.feedback || draftFb || '').trim();
       if (pts === null && !note) continue;
 
-      const applyToAnn = (ann) => {
+      const computeBboxArea = (ann) => {
+        const b = ann?.bbox ?? ann?.bounding_box ?? ann?.box;
+        if (Array.isArray(b) && b.length === 4) {
+          return Math.abs((Number(b[2]) - Number(b[0])) * (Number(b[3]) - Number(b[1]))) || 0;
+        }
+        if (b && typeof b === 'object') {
+          const w = Number(b.width ?? b.w ?? ((b.x2 ?? b.xmax ?? 0) - (b.x1 ?? b.xmin ?? 0)));
+          const h = Number(b.height ?? b.h ?? ((b.y2 ?? b.ymax ?? 0) - (b.y1 ?? b.ymin ?? 0)));
+          return Math.abs(w * h) || 0;
+        }
+        return 0;
+      };
+
+      const applyToPrimaryAnn = (ann) => {
         if (pts !== null) {
           ann.points_earned = pts;
-          const maxVal = Number(ann.points_max ?? ann.max_points ?? ann.points_possible ?? inferredMax);
-          if (Number.isFinite(maxVal) && maxVal > 0) {
+          const annMax = Number(ann.points_max ?? ann.max_points ?? ann.points_possible);
+          let maxVal = Math.max(
+            Number.isFinite(inferredMax) && inferredMax > 0 ? inferredMax : 0,
+            Number.isFinite(annMax) && annMax > 0 ? annMax : 0,
+            pts > 0 ? pts : 0
+          );
+          if (maxVal > 0) {
             ann.points_max = maxVal;
             ann.max_points = maxVal;
             ann.points_possible = maxVal;
@@ -3539,10 +3671,11 @@ function buildMergedFeedbackJson() {
           ann.note_text = note;
         }
         ann.badge_label = '';
+        ann._suppressed_duplicate = false;
         updatedAnnotations += 1;
       };
 
-      let matchedCount = 0;
+      const reviewCandidates = [];
       const fallbackCandidates = [];
       for (const page of pages) {
         const pageSubId = derivePageSubId(page);
@@ -3558,16 +3691,40 @@ function buildMergedFeedbackJson() {
           if (status === 'prompt') continue;
           const badge = String(ann.badge_label ?? '').toUpperCase();
           if (status === 'unverified' || badge === 'REVIEW' || badge === 'TEACHER') {
-            applyToAnn(ann);
-            matchedCount += 1;
+            reviewCandidates.push(ann);
           } else {
             fallbackCandidates.push(ann);
           }
         }
       }
 
-      if (matchedCount === 0 && fallbackCandidates.length > 0) {
-        applyToAnn(fallbackCandidates[fallbackCandidates.length - 1]);
+      const pool = reviewCandidates.length > 0 ? reviewCandidates : fallbackCandidates;
+      if (pool.length > 0) {
+        // Apply each cluster/override grade & comment ONCE per (submission_id, problem_label).
+        let primary = pool[0];
+        let bestArea = computeBboxArea(primary);
+        for (let i = 1; i < pool.length; i += 1) {
+          const area = computeBboxArea(pool[i]);
+          if (area > bestArea) {
+            bestArea = area;
+            primary = pool[i];
+          }
+        }
+        applyToPrimaryAnn(primary);
+        // Suppress duplicate review/teacher annotations on secondary explanation lines of the same problem.
+        for (const sec of reviewCandidates) {
+          if (sec === primary) continue;
+          sec.points_earned = null;
+          sec.points_max = null;
+          sec.max_points = null;
+          sec.points_possible = null;
+          sec.badge_label = '';
+          sec.feedback_text = '';
+          sec.feedback = '';
+          sec.note_text = '';
+          sec.status = 'note';
+          sec._suppressed_duplicate = true;
+        }
       }
     }
   }
@@ -3593,8 +3750,9 @@ function buildMergedFeedbackJson() {
     const subId = String(sub?.submission_id ?? '').trim();
     if (!subId) continue;
 
-    let total = 0;
-    let maxTotal = 0;
+    const problemTotals = new Map();
+    let unlabeledTotal = 0;
+    let unlabeledMax = 0;
     let hasMax = false;
     let counted = 0;
     let hasReviewLeft = false;
@@ -3603,17 +3761,32 @@ function buildMergedFeedbackJson() {
       let pageReviewLeft = false;
       const anns = Array.isArray(page?.annotations) ? page.annotations : [];
       for (const ann of anns) {
-        if (!ann || String(ann.status ?? '').toLowerCase() === 'prompt') continue;
-        const pe = Number(ann?.points_earned);
-        if (ann?.points_earned !== null && ann?.points_earned !== undefined && ann?.points_earned !== '' && Number.isFinite(pe)) {
-          total += pe;
-          counted += 1;
+        if (!ann || ann._suppressed_duplicate || String(ann.status ?? '').toLowerCase() === 'prompt') continue;
+        const peRaw = ann?.points_earned;
+        const hasEarned = peRaw !== null && peRaw !== undefined && peRaw !== '' && Number.isFinite(Number(peRaw));
+        const pe = hasEarned ? Number(peRaw) : null;
+        const pmRaw = Number(ann?.points_max ?? ann?.max_points ?? ann?.points_possible);
+        const pm = Number.isFinite(pmRaw) && pmRaw > 0 ? pmRaw : null;
+
+        const probKey = normalizeProblemLabelKey(ann?.problem_label ?? ann?.problem ?? '').toLowerCase();
+        if (probKey) {
+          if (hasEarned || pm !== null) {
+            const existing = problemTotals.get(probKey) || { earned: null, max: null };
+            if (hasEarned && (existing.earned === null || pe > existing.earned)) existing.earned = pe;
+            if (pm !== null && (existing.max === null || pm > existing.max)) existing.max = pm;
+            problemTotals.set(probKey, existing);
+          }
+        } else {
+          if (hasEarned) {
+            unlabeledTotal += pe;
+            counted += 1;
+          }
+          if (pm !== null) {
+            unlabeledMax += pm;
+            hasMax = true;
+          }
         }
-        const pm = Number(ann?.points_max ?? ann?.max_points ?? ann?.points_possible);
-        if (Number.isFinite(pm) && pm > 0) {
-          maxTotal += pm;
-          hasMax = true;
-        }
+
         const st = String(ann?.status ?? '').toLowerCase();
         const bl = String(ann?.badge_label ?? '').toUpperCase();
         if (st === 'unverified' || bl === 'REVIEW') {
@@ -3624,10 +3797,27 @@ function buildMergedFeedbackJson() {
       if (page) page.needs_human_review = pageReviewLeft;
     }
 
+    let total = unlabeledTotal;
+    let maxTotal = unlabeledMax;
+    for (const entry of problemTotals.values()) {
+      if (entry.earned !== null) {
+        total += entry.earned;
+        counted += 1;
+      }
+      if (entry.max !== null) {
+        maxTotal += Math.max(entry.max, entry.earned !== null ? entry.earned : 0);
+        hasMax = true;
+      } else if (entry.earned !== null) {
+        maxTotal += entry.earned;
+        hasMax = true;
+      }
+    }
+
     if (counted > 0) {
       sub.total_score = Number(total.toFixed(2));
-      if (hasMax && (sub.max_score === null || sub.max_score === undefined || maxTotal > Number(sub.max_score))) {
-        sub.max_score = Number(maxTotal.toFixed(2));
+      if (hasMax) {
+        const safeMax = Math.max(maxTotal, total);
+        sub.max_score = Number(safeMax.toFixed(2));
       }
       const maxStr = sub.max_score !== undefined && sub.max_score !== null ? ` / ${formatScoreNum(sub.max_score)}` : '';
       sub.summary_text = `Score: ${formatScoreNum(sub.total_score)}${maxStr} (teacher cluster grades applied).`;

@@ -1419,9 +1419,33 @@ h2 {
 
 .rc-override-row {
   display: grid;
-  grid-template-columns: 150px 1fr;
+  grid-template-columns: auto minmax(180px, 1fr);
   gap: 10px;
+  align-items: center;
   margin-top: 4px;
+}
+
+.rc-override-pts-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rc-override-pts-wrap input[type="number"] {
+  width: 96px;
+}
+
+.quick-score-pills--inline {
+  margin-top: 0;
+  gap: 4px;
+}
+
+.score-pill-btn--compact {
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  min-width: 28px;
+  text-align: center;
 }
 
 .rc-override-row input {
