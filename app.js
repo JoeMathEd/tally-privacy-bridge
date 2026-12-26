@@ -548,6 +548,8 @@ function switchTab(tab) {
     els.panelSummary.classList.toggle('hidden', !isSummary);
   }
   if (isSummary) {
+    syncCurrentSessionToSummary();
+    renderSummaryBatchList();
     updateSummaryControls();
   }
 
@@ -6991,10 +6993,11 @@ function bindEvents() {
 /* ========================================================================== */
 
 const sumState = {
-  batches: [], // [{ id, batch_label, feedback, source_name, page_count, student_count }]
+  batches: [], // [{ id, batch_label, feedback, source_name, page_count, student_count, isCurrentSession? }]
   lastSummary: null,
   isRunning: false,
   nextId: 1,
+  currentAutoStagedRemoved: false,
 };
 
 function suggestBatchLabel(fileName, fallbackIdx = 1) {
@@ -7107,6 +7110,9 @@ function renderSummaryBatchList() {
     rmBtn.className = 'btn btn-ghost btn-xs';
     rmBtn.textContent = 'Remove';
     rmBtn.addEventListener('click', () => {
+      if (batch.isCurrentSession) {
+        sumState.currentAutoStagedRemoved = true;
+      }
       sumState.batches = sumState.batches.filter((b) => b.id !== batch.id);
       renderSummaryBatchList();
       updateSummaryControls();
@@ -7117,7 +7123,7 @@ function renderSummaryBatchList() {
   }
 }
 
-function stageSummaryBatch(feedbackObj, sourceName, explicitLabel = '') {
+function stageSummaryBatch(feedbackObj, sourceName, explicitLabel = '', extra = {}) {
   if (!feedbackObj || typeof feedbackObj !== 'object' || !Array.isArray(feedbackObj.pages)) {
     throw new Error(`${sourceName}: JSON must contain a "pages" array.`);
   }
@@ -7130,6 +7136,7 @@ function stageSummaryBatch(feedbackObj, sourceName, explicitLabel = '') {
     source_name: sourceName,
     page_count: counts.pageCount,
     student_count: counts.studentCount,
+    isCurrentSession: Boolean(extra.isCurrentSession),
   });
 }
 
@@ -7152,6 +7159,29 @@ async function handleSumFilesSelected(fileList) {
   updateSummaryControls();
 }
 
+function syncCurrentSessionToSummary(opts = {}) {
+  const current = rcState.lastMergedFeedback || rcState.feedbackData || fbState.feedbackData;
+  if (!current || typeof current !== 'object' || !Array.isArray(current.pages)) {
+    return false;
+  }
+  const sourceName = rcState.feedbackFileName || fbState.feedbackFileName || 'current_session_feedback.json';
+  const existing = sumState.batches.find((b) => b.isCurrentSession);
+  if (existing) {
+    const counts = getFeedbackBatchCounts(current);
+    existing.feedback = JSON.parse(JSON.stringify(current));
+    existing.source_name = sourceName;
+    existing.page_count = counts.pageCount;
+    existing.student_count = counts.studentCount;
+    return true;
+  }
+  if (sumState.currentAutoStagedRemoved && !opts.force) {
+    return false;
+  }
+  const defaultLabel = sumState.batches.length === 0 ? 'Current Class' : `Period ${sumState.batches.length + 1}`;
+  stageSummaryBatch(current, sourceName, defaultLabel, { isCurrentSession: true });
+  return true;
+}
+
 function addCurrentSessionToSummary() {
   showInlineError(els.sumError, '');
   const current = rcState.lastMergedFeedback || rcState.feedbackData || fbState.feedbackData;
@@ -7159,10 +7189,9 @@ function addCurrentSessionToSummary() {
     showInlineError(els.sumError, 'No graded results are loaded in Step 2 or Step 3 yet.');
     return;
   }
-  const sourceName = rcState.feedbackFileName || fbState.feedbackFileName || 'current_session_feedback.json';
-  const defaultLabel = sumState.batches.length === 0 ? 'Current Class' : `Period ${sumState.batches.length + 1}`;
+  sumState.currentAutoStagedRemoved = false;
   try {
-    stageSummaryBatch(current, sourceName, defaultLabel);
+    syncCurrentSessionToSummary({ force: true });
     renderSummaryBatchList();
     updateSummaryControls();
   } catch (err) {
@@ -7190,6 +7219,25 @@ function fmtStat(val, digits = 2) {
   const n = Number(val);
   if (!Number.isFinite(n)) return '—';
   return Number(n.toFixed(digits)).toString();
+}
+
+function formatTracksOverall(rIt) {
+  if (rIt === null || rIt === undefined || rIt === '') return '—';
+  const n = Number(rIt);
+  if (!Number.isFinite(n)) return '—';
+  const rawRounded = Math.round(n * 100) / 100;
+  const rounded = rawRounded === 0 ? 0 : rawRounded;
+  const abs = Math.abs(rounded);
+  let numStr;
+  if (abs >= 1) {
+    numStr = rounded.toFixed(1);
+  } else {
+    const fixed = abs.toFixed(2);
+    const noLead = fixed.startsWith('0.') ? fixed.slice(1) : fixed;
+    numStr = (rounded < 0 ? '-' : '') + noLead;
+  }
+  const label = rounded >= 0.30 ? 'Strong' : (rounded >= 0 ? 'Mixed' : 'Check item');
+  return `${label} (${numStr})`;
 }
 
 function renderSummaryKpis(summary) {
@@ -7449,16 +7497,26 @@ function renderSummaryDistributions(summary) {
     const ritVal = item.corrected_item_total_correlation ?? item.r_it ?? item.corrected_item_total_r;
     const meanPct = pctVal !== undefined && pctVal !== null ? fmtPct(pctVal) : fmtPct((Number(meanVal) || 0) / maxPts);
     const statCells = [
-      ['Mean', fmtStat(meanVal, 2)],
-      ['Med', fmtStat(medVal, 2)],
-      ['%', meanPct],
-      ['r_it', ritVal !== null && ritVal !== undefined ? fmtStat(ritVal, 2) : '—'],
+      { label: 'Mean', value: fmtStat(meanVal, 2) },
+      { label: 'Med', value: fmtStat(medVal, 2) },
+      { label: '%', value: meanPct },
+      {
+        label: 'Tracks overall',
+        value: formatTracksOverall(ritVal),
+        tooltip: 'How closely this problem tracks scores on the rest of the quiz. Low or negative values often flag an ambiguous prompt or rubric issue.',
+        labelClass: 'sum-tracks-label',
+      },
     ];
-    for (const [k, v] of statCells) {
+    for (const cell of statCells) {
       const sp = document.createElement('span');
       const sm = document.createElement('small');
-      sm.textContent = k;
-      sp.append(sm, document.createTextNode(v));
+      sm.textContent = cell.label;
+      if (cell.labelClass) sm.className = cell.labelClass;
+      if (cell.tooltip) {
+        sm.title = cell.tooltip;
+        sp.title = cell.tooltip;
+      }
+      sp.append(sm, document.createTextNode(cell.value));
       stats.appendChild(sp);
     }
 

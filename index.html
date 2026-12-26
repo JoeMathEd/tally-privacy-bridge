@@ -692,47 +692,6 @@
         </div>
       </section>
 
-      <details id="nm-drawer-details" class="card nm-drawer-details">
-        <summary id="nm-drawer-summary" class="nm-drawer-summary">
-          <span class="nm-drawer-title">Match Names <span class="optional">(optional, local only)</span></span>
-          <span id="nm-progress-pill" class="pill nm-progress-pill">0 / 0 matched</span>
-        </summary>
-        <div class="nm-drawer-body">
-          <div class="nm-privacy-bar">
-            <span class="privacy-chip"><span class="dot" aria-hidden="true"></span> Names and cropped strips stay only in this browser tab's memory and are never saved or uploaded.</span>
-            <div class="nm-privacy-actions">
-              <button id="nm-export-csv-btn" class="btn btn-secondary btn-sm" type="button" disabled>Export lookup CSV</button>
-              <button id="nm-clear-btn" class="btn btn-ghost btn-sm" type="button" disabled>Clear names</button>
-            </div>
-          </div>
-
-          <div class="nm-layout">
-            <div class="nm-roster-col">
-              <label for="nm-roster-input" class="nm-col-label">1. Paste Class Roster</label>
-              <textarea id="nm-roster-input" rows="5" placeholder="Paste from Excel, Sheets, CSV, or one name per line&#10;Example:&#10;Ada Lovelace&#10;Grace Hopper&#10;Turing, Alan"></textarea>
-              <div class="nm-roster-bar">
-                <button id="nm-parse-btn" class="btn btn-secondary btn-sm" type="button">Parse Roster</button>
-                <span id="nm-roster-count" class="muted">0 unmatched</span>
-              </div>
-              <input id="nm-roster-search" class="nm-roster-search" type="search" placeholder="Filter roster names…" aria-label="Filter roster names" />
-              <div id="nm-roster-chips" class="nm-roster-chips" aria-label="Draggable roster name chips"></div>
-            </div>
-
-            <div class="nm-cards-col">
-              <div class="nm-cards-head">
-                <span class="nm-col-label">2. Match to Student Strips</span>
-                <label class="checkbox-inline" for="nm-unmatched-only">
-                  <input id="nm-unmatched-only" type="checkbox" />
-                  <span>Filter: Unmatched only</span>
-                </label>
-              </div>
-              <p class="hint" style="margin: 0 0 8px;">Drag a name chip onto a card, or type to fuzzy-match and press <strong>Enter</strong> to jump to the next unmatched student. Click any crop strip to toggle the top 20% header view.</p>
-              <div id="nm-cards-grid" class="nm-cards-grid"></div>
-            </div>
-          </div>
-        </div>
-      </details>
-
       <section class="card">
         <div class="action-row">
           <button id="fb-download-btn" class="btn btn-primary btn-lg" type="button" disabled>
@@ -774,15 +733,15 @@
 
         <div class="sum-upload-row">
           <label id="sum-dropzone" class="dropzone sum-dropzone" for="sum-files-input">
-            <input id="sum-files-input" type="file" accept="application/json,.json" multiple />
-            <span class="dropzone-title">Drop or choose one or more <code>feedback.json</code> files</span>
-            <span class="dropzone-sub">Upload multiple class periods to compare side by side</span>
+            <input id="sum-files-input" class="sr-only-file-input" type="file" accept="application/json,.json" multiple />
+            <span class="btn btn-secondary btn-sm sum-dropzone-cta" aria-hidden="true">+ Add feedback.json batch</span>
+            <span class="dropzone-sub">Drop or choose one or more files to compare periods</span>
           </label>
           <div class="sum-quick-add">
             <button id="sum-add-current-btn" class="btn btn-secondary" type="button">
               Add current session's graded results
             </button>
-            <span id="sum-current-hint" class="hint">Uses the latest Step 2/3 merged feedback in memory.</span>
+            <span id="sum-current-hint" class="hint">Auto-loaded when you open Class Summary.</span>
           </div>
         </div>
 
@@ -838,6 +797,47 @@
           <h3>Suggested Reteach Topics</h3>
           <div id="sum-reteach-wrap" class="sum-reteach-wrap"></div>
         </section>
+
+        <details id="nm-drawer-details" class="card nm-drawer-details">
+          <summary id="nm-drawer-summary" class="nm-drawer-summary">
+            <span class="nm-drawer-title">Match Names <span class="optional">(optional, local only)</span></span>
+            <span id="nm-progress-pill" class="pill nm-progress-pill">0 / 0 matched</span>
+          </summary>
+          <div class="nm-drawer-body">
+            <div class="nm-privacy-bar">
+              <span class="privacy-chip"><span class="dot" aria-hidden="true"></span> Names and cropped strips stay only in this browser tab's memory and are never saved or uploaded.</span>
+              <div class="nm-privacy-actions">
+                <button id="nm-export-csv-btn" class="btn btn-secondary btn-sm" type="button" disabled>Export lookup CSV</button>
+                <button id="nm-clear-btn" class="btn btn-ghost btn-sm" type="button" disabled>Clear names</button>
+              </div>
+            </div>
+  
+            <div class="nm-layout">
+              <div class="nm-roster-col">
+                <label for="nm-roster-input" class="nm-col-label">1. Paste Class Roster</label>
+                <textarea id="nm-roster-input" rows="5" placeholder="Paste from Excel, Sheets, CSV, or one name per line&#10;Example:&#10;Ada Lovelace&#10;Grace Hopper&#10;Turing, Alan"></textarea>
+                <div class="nm-roster-bar">
+                  <button id="nm-parse-btn" class="btn btn-secondary btn-sm" type="button">Parse Roster</button>
+                  <span id="nm-roster-count" class="muted">0 unmatched</span>
+                </div>
+                <input id="nm-roster-search" class="nm-roster-search" type="search" placeholder="Filter roster names…" aria-label="Filter roster names" />
+                <div id="nm-roster-chips" class="nm-roster-chips" aria-label="Draggable roster name chips"></div>
+              </div>
+  
+              <div class="nm-cards-col">
+                <div class="nm-cards-head">
+                  <span class="nm-col-label">2. Match to Student Strips</span>
+                  <label class="checkbox-inline" for="nm-unmatched-only">
+                    <input id="nm-unmatched-only" type="checkbox" />
+                    <span>Filter: Unmatched only</span>
+                  </label>
+                </div>
+                <p class="hint" style="margin: 0 0 8px;">Drag a name chip onto a card, or type to fuzzy-match and press <strong>Enter</strong> to jump to the next unmatched student. Click any crop strip to toggle the top 20% header view.</p>
+                <div id="nm-cards-grid" class="nm-cards-grid"></div>
+              </div>
+            </div>
+          </div>
+        </details>
 
         <section id="sum-groups-card" class="card">
           <div class="card-head-split">

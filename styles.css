@@ -2595,9 +2595,48 @@ h2 {
   margin-top: 10px;
 }
 
+.sr-only-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .sum-dropzone {
-  min-height: 84px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
+  gap: 6px;
+  min-height: 92px;
+  padding: 14px 16px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-alt, #f8fafc);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.sum-dropzone:hover,
+.sum-dropzone.is-dragover {
+  border-color: var(--primary);
+  background: #eff6ff;
+}
+
+.sum-dropzone:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.sum-dropzone-cta {
+  pointer-events: none;
 }
 
 .sum-quick-add {
@@ -2763,7 +2802,7 @@ h2 {
 
 .sum-dist-row {
   display: grid;
-  grid-template-columns: 110px minmax(220px, 1fr) 230px;
+  grid-template-columns: 110px minmax(200px, 1fr) 280px;
   gap: 12px;
   align-items: center;
 }
@@ -2804,12 +2843,19 @@ h2 {
 
 .sum-dist-stats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  grid-template-columns: 52px 46px 46px minmax(112px, 1.4fr);
+  gap: 6px;
   font-size: 0.78rem;
   color: var(--text);
   text-align: right;
   font-variant-numeric: tabular-nums;
+  align-items: baseline;
+}
+
+.sum-tracks-label {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
 }
 
 .sum-dist-stats span small {
