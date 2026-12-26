@@ -191,11 +191,14 @@
             <input id="pages-per-submission" type="number" min="1" max="50" step="1" value="1" />
             <span class="hint">1 for single-page, 2 for front &amp; back</span>
           </div>
-          <div class="field">
-            <label for="id-prefix">ID label prefix <span class="optional">(optional)</span></label>
-            <input id="id-prefix" type="text" maxlength="16" value="SUB" placeholder="SUB" />
-            <span class="hint">Example stamp: <code id="badge-preview">SUB-0482-P1</code></span>
-          </div>
+          <details id="id-prefix-details" class="id-prefix-details">
+            <summary>Customize ID prefix</summary>
+            <div class="field id-prefix-field">
+              <label for="id-prefix">ID label prefix <span class="optional">(optional)</span></label>
+              <input id="id-prefix" type="text" maxlength="16" value="SUB" placeholder="SUB" />
+              <span class="hint">Example stamp: <code id="badge-preview">SUB-0482-P1</code></span>
+            </div>
+          </details>
         </div>
         <div id="chunk-warning" class="alert alert-warn hidden" role="alert"></div>
         <div id="chunk-summary" class="meta-line"></div>
@@ -286,59 +289,64 @@
           <p id="ocr-error" class="inline-error hidden" role="alert"></p>
 
           <div class="hero-downloads">
-            <div class="hero-downloads-label">Save local copies before closing:</div>
-            <div class="download-steps download-steps-quiet">
-              <div id="step-pdf-card" class="download-step download-step-quiet is-active">
-                <div class="download-step-top">
-                  <span id="pdf-step-badge" class="step-badge" aria-hidden="true">1</span>
-                  <div class="download-step-meta">
-                    <div class="download-step-title">Anonymous PDF</div>
-                    <code id="pdf-out-name" class="download-step-filename"></code>
-                  </div>
-                  <span id="pdf-step-status" class="download-step-status">Ready</span>
-                </div>
-                <button id="download-pdf-btn" class="btn btn-secondary btn-sm download-step-btn" type="button">
-                  Download Sanitized PDF
-                </button>
-              </div>
-
-              <div id="step-csv-card" class="download-step download-step-quiet">
-                <div class="download-step-top">
-                  <span id="csv-step-badge" class="step-badge" aria-hidden="true">2</span>
-                  <div class="download-step-meta">
-                    <div class="download-step-title">Private Lookup CSV</div>
-                    <code id="csv-out-name" class="download-step-filename"></code>
-                  </div>
-                  <span id="csv-step-status" class="download-step-status">Save locally</span>
-                </div>
-                <p class="download-step-reminder">Remember to save this private lookup CSV locally before closing.</p>
-                <button id="download-csv-btn" class="btn btn-secondary btn-sm download-step-btn" type="button">
-                  Download Lookup CSV
-                </button>
-              </div>
-            </div>
+            <div id="sanitized-summary-line" class="sanitized-summary-line"></div>
 
             <div id="sanitized-previews-panel" class="sanitized-previews-panel hidden">
-              <div class="sanitized-preview-col">
-                <div class="sanitized-preview-label-row">
-                  <div class="sanitized-preview-label">Sanitized PDF preview</div>
-                  <div id="san-thumbs-pager" class="thumb-pager hidden">
-                    <button id="san-thumbs-prev" class="btn btn-ghost btn-xs" type="button">Prev</button>
-                    <span id="san-thumbs-info" class="thumb-pager-info">Showing 0–0 of 0</span>
-                    <button id="san-thumbs-next" class="btn btn-ghost btn-xs" type="button">Next</button>
+              <details id="first-student-preview-details" class="first-student-preview-details" open>
+                <summary id="first-student-preview-summary">First student preview <span class="optional">(spot-check names are covered before sending)</span></summary>
+                <div class="first-student-preview-body">
+                  <div class="sanitized-preview-label-row">
+                    <div id="first-student-preview-caption" class="sanitized-preview-label">First student sanitized page(s)</div>
+                    <div id="san-thumbs-pager" class="thumb-pager hidden">
+                      <button id="san-thumbs-prev" class="btn btn-ghost btn-xs" type="button">Prev</button>
+                      <span id="san-thumbs-info" class="thumb-pager-info">Showing 0–0 of 0</span>
+                      <button id="san-thumbs-next" class="btn btn-ghost btn-xs" type="button">Next</button>
+                    </div>
                   </div>
+                  <div id="sanitized-thumbs-grid" class="sanitized-thumbs-grid"></div>
                 </div>
-                <div id="sanitized-thumbs-grid" class="sanitized-thumbs-grid"></div>
-              </div>
-              <div class="sanitized-preview-col">
-                <div class="sanitized-preview-label">Lookup CSV preview <span class="optional">(stays local)</span></div>
-                <div id="lookup-csv-preview-wrap" class="lookup-csv-preview-wrap"></div>
-              </div>
+              </details>
             </div>
 
-            <div id="both-downloaded-note" class="both-done-note hidden">
-              <span aria-hidden="true">✓</span> Both local copies saved! Keep your lookup CSV safe for Step 3.
-            </div>
+            <details id="optional-backups-details" class="optional-backups-details">
+              <summary>Optional backups (download PDF / lookup CSV)</summary>
+              <div class="optional-backups-body">
+                <div class="download-steps download-steps-quiet">
+                  <div id="step-pdf-card" class="download-step download-step-quiet is-active">
+                    <div class="download-step-top">
+                      <span id="pdf-step-badge" class="step-badge" aria-hidden="true">1</span>
+                      <div class="download-step-meta">
+                        <div class="download-step-title">Anonymous PDF</div>
+                        <code id="pdf-out-name" class="download-step-filename"></code>
+                      </div>
+                      <span id="pdf-step-status" class="download-step-status">Ready</span>
+                    </div>
+                    <button id="download-pdf-btn" class="btn btn-secondary btn-sm download-step-btn" type="button">
+                      Download Sanitized PDF
+                    </button>
+                  </div>
+
+                  <div id="step-csv-card" class="download-step download-step-quiet">
+                    <div class="download-step-top">
+                      <span id="csv-step-badge" class="step-badge" aria-hidden="true">2</span>
+                      <div class="download-step-meta">
+                        <div class="download-step-title">Private Lookup CSV</div>
+                        <code id="csv-out-name" class="download-step-filename"></code>
+                      </div>
+                      <span id="csv-step-status" class="download-step-status">Save locally</span>
+                    </div>
+                    <p class="download-step-reminder">Remember to save this private lookup CSV locally before closing.</p>
+                    <button id="download-csv-btn" class="btn btn-secondary btn-sm download-step-btn" type="button">
+                      Download Lookup CSV
+                    </button>
+                  </div>
+                </div>
+
+                <div id="both-downloaded-note" class="both-done-note hidden">
+                  <span aria-hidden="true">✓</span> Both local copies saved! Keep your lookup CSV safe for Step 3.
+                </div>
+              </div>
+            </details>
           </div>
         </div>
 

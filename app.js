@@ -267,9 +267,12 @@ const els = {
   step1BlankQuizInput: document.getElementById('step1-blank-quiz-input'),
   step1BlankQuizName: document.getElementById('step1-blank-quiz-name'),
   step1BlankQuizClearBtn: document.getElementById('step1-blank-quiz-clear-btn'),
+  sanitizedSummaryLine: document.getElementById('sanitized-summary-line'),
   sanitizedPreviewsPanel: document.getElementById('sanitized-previews-panel'),
+  firstStudentPreviewDetails: document.getElementById('first-student-preview-details'),
+  firstStudentPreviewCaption: document.getElementById('first-student-preview-caption'),
   sanitizedThumbsGrid: document.getElementById('sanitized-thumbs-grid'),
-  lookupCsvPreviewWrap: document.getElementById('lookup-csv-preview-wrap'),
+  optionalBackupsDetails: document.getElementById('optional-backups-details'),
   rubricDraftProgressWrap: document.getElementById('rubric-draft-progress-wrap'),
   rubricDraftProgressLabel: document.getElementById('rubric-draft-progress-label'),
   rubricDraftProgressPercent: document.getElementById('rubric-draft-progress-percent'),
@@ -1676,49 +1679,66 @@ function renderSanitizedThumbsPage() {
 }
 
 function renderSanitizedStep1Previews(sanitizedPages, csvRows) {
-  if (!els.sanitizedPreviewsPanel || !els.sanitizedThumbsGrid || !els.lookupCsvPreviewWrap) return;
-  els.lookupCsvPreviewWrap.innerHTML = '';
+  if (!els.sanitizedPreviewsPanel || !els.sanitizedThumbsGrid) return;
 
   const pages = Array.isArray(sanitizedPages) ? sanitizedPages : [];
+  const rows = Array.isArray(csvRows) ? csvRows : [];
+
   if (pages.length === 0) {
     state.sanThumbsData = [];
     state.sanThumbsPage = 0;
     renderSanitizedThumbsPage();
+    if (els.sanitizedSummaryLine) els.sanitizedSummaryLine.textContent = '';
     els.sanitizedPreviewsPanel.classList.add('hidden');
     return;
   }
 
-  state.sanThumbsData = pages;
+  // Compact summary line replacing full default thumbnail grid & CSV table
+  const uniqueSubs = new Set();
+  for (const r of rows) {
+    if (r?.submission_id) uniqueSubs.add(String(r.submission_id));
+  }
+  if (uniqueSubs.size === 0) {
+    for (const p of pages) {
+      const pid = String(p?.page_id ?? '').trim();
+      const sid = p?.submission_id ? String(p.submission_id) : pid.replace(/-P\d+$/i, '');
+      if (sid) uniqueSubs.add(sid);
+    }
+  }
+  const studentCount = uniqueSubs.size || 1;
+  if (els.sanitizedSummaryLine) {
+    els.sanitizedSummaryLine.textContent = `${pages.length} page${pages.length === 1 ? '' : 's'} ready · ${studentCount} student${studentCount === 1 ? '' : 's'} assigned`;
+  }
+
+  // Show ONLY the first student's sanitized page(s) before Send to Tally
+  const pps = Math.max(1, Number(els.pagesPerSubmission?.value) || 1);
+  const firstPageId = String(pages[0]?.page_id ?? '').trim();
+  const firstSubId = pages[0]?.submission_id
+    ? String(pages[0].submission_id).trim()
+    : (rows[0]?.submission_id ? String(rows[0].submission_id).trim() : firstPageId.replace(/-P\d+$/i, ''));
+
+  let firstStudentPages = firstSubId
+    ? pages.filter((p) => {
+        const pid = String(p?.page_id ?? '').trim();
+        const sid = p?.submission_id ? String(p.submission_id).trim() : pid.replace(/-P\d+$/i, '');
+        return sid === firstSubId;
+      })
+    : [];
+  if (firstStudentPages.length === 0) {
+    firstStudentPages = pages.slice(0, pps);
+  }
+
+  if (els.firstStudentPreviewCaption) {
+    const labelId = firstSubId ? ` (${firstSubId})` : '';
+    els.firstStudentPreviewCaption.textContent = `First student${labelId} — ${firstStudentPages.length} sanitized page${firstStudentPages.length === 1 ? '' : 's'}`;
+  }
+
+  state.sanThumbsData = firstStudentPages;
   state.sanThumbsPage = 0;
   renderSanitizedThumbsPage();
 
-  if (Array.isArray(csvRows) && csvRows.length > 0) {
-    const table = document.createElement('table');
-    table.className = 'lookup-csv-table';
-    const thead = document.createElement('thead');
-    const hrow = document.createElement('tr');
-    ['submission_id', 'page_id', 'orig_p', 'chunk', 'offset', 'boxes'].forEach((col) => {
-      const th = document.createElement('th');
-      th.textContent = col;
-      hrow.appendChild(th);
-    });
-    thead.appendChild(hrow);
-    table.appendChild(thead);
-
-    const tbody = document.createElement('tbody');
-    csvRows.forEach((r) => {
-      const tr = document.createElement('tr');
-      [r.submission_id, r.page_id, r.original_page_number, r.chunk_index, r.page_offset, r.redacted_box_count].forEach((val) => {
-        const td = document.createElement('td');
-        td.textContent = String(val ?? '');
-        tr.appendChild(td);
-      });
-      tbody.appendChild(tr);
-    });
-    table.appendChild(tbody);
-    els.lookupCsvPreviewWrap.appendChild(table);
-  }
-
+  if (els.firstStudentPreviewDetails) els.firstStudentPreviewDetails.open = true;
+  if (els.optionalBackupsDetails) els.optionalBackupsDetails.open = false;
   els.sanitizedPreviewsPanel.classList.remove('hidden');
 }
 
@@ -2294,9 +2314,9 @@ async function renderFbPreviewPage() {
       if (token !== fbState.renderToken) return;
 
       const baseViewport = page.getViewport({ scale: 1 });
-      // Render at crisp internal resolution (scaled down cleanly by CSS card width)
-      const renderTargetWidth = 560;
-      const scale = Math.min(2, renderTargetWidth / baseViewport.width);
+      // Render at crisp internal resolution for large, legible Step 3 thumbnails
+      const renderTargetWidth = 860;
+      const scale = Math.min(2.5, renderTargetWidth / baseViewport.width);
       const viewport = page.getViewport({ scale });
 
       const card = document.createElement('div');
@@ -4341,6 +4361,11 @@ async function runLiveOcr(opts = {}) {
         preCompleted += 1;
       }
     }
+  }
+
+  // Automatically collapse the first-student redaction preview once Send to Tally is clicked
+  if (els.firstStudentPreviewDetails) {
+    els.firstStudentPreviewDetails.open = false;
   }
 
   liveState.ocrRunning = true;

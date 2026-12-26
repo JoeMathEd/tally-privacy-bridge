@@ -2255,10 +2255,10 @@ h2 {
 
 .sanitized-thumbs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 240px));
-  gap: 12px;
-  max-height: 360px;
-  overflow-y: auto;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 360px));
+  gap: 14px;
+  max-height: none;
+  overflow-y: visible;
   padding: 2px;
   align-items: start;
 }
@@ -2400,9 +2400,71 @@ h2 {
 /* 12. Step 3 smaller thumbnail previews showing full student chunk */
 .fb-chunk-thumbs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 240px));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 16px;
   align-items: start;
+}
+
+@media (max-width: 640px) {
+  .fb-chunk-thumbs-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.id-prefix-details {
+  align-self: end;
+  font-size: 0.85rem;
+}
+
+.id-prefix-details > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-weight: 500;
+  padding: 4px 0;
+  user-select: none;
+}
+
+.id-prefix-details > summary:hover {
+  color: var(--primary);
+}
+
+.id-prefix-details[open] .id-prefix-field {
+  margin-top: 8px;
+}
+
+.sanitized-summary-line {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 4px 0 8px;
+}
+
+.first-student-preview-details,
+.optional-backups-details {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 8px 12px;
+  margin-top: 10px;
+}
+
+.first-student-preview-details > summary,
+.optional-backups-details > summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
+  user-select: none;
+}
+
+.first-student-preview-details > summary:hover,
+.optional-backups-details > summary:hover {
+  color: var(--primary);
+}
+
+.first-student-preview-body,
+.optional-backups-body {
+  margin-top: 10px;
 }
 
 .fb-chunk-thumb-card {
