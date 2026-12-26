@@ -7176,20 +7176,45 @@ function fmtStat(val, digits = 2) {
 function renderSummaryKpis(summary) {
   if (!els.sumKpiStrip) return;
   els.sumKpiStrip.innerHTML = '';
-  const overall = summary?.overall || summary?.stats || {};
-  const students = overall.student_count ?? overall.n_students ?? overall.n ?? 0;
-  const mean = overall.mean_pct !== undefined ? `${fmtStat(overall.mean_pct * (overall.mean_pct <= 1.001 ? 100 : 1), 1)}%` : fmtStat(overall.mean_score ?? overall.mean);
-  const median = overall.median_pct !== undefined ? `${fmtStat(overall.median_pct * (overall.median_pct <= 1.001 ? 100 : 1), 1)}%` : fmtStat(overall.median_score ?? overall.median);
-  const iqr = overall.iqr_pct !== undefined ? `${fmtStat(overall.iqr_pct * (overall.iqr_pct <= 1.001 ? 100 : 1), 1)} pts` : fmtStat(overall.iqr);
-  const sd = overall.sd_pct !== undefined ? `${fmtStat(overall.sd_pct * (overall.sd_pct <= 1.001 ? 100 : 1), 1)}%` : fmtStat(overall.sd_score ?? overall.sd ?? overall.std_dev);
-  const flagged = overall.flagged_count ?? overall.needs_review_count ?? 0;
+  const overall = summary?.overall_summary || summary?.overall || summary?.stats || {};
+  const ts = overall.total_score_stats || {};
+  const batchArr = Array.isArray(summary?.batch_summaries)
+    ? summary.batch_summaries
+    : (Array.isArray(summary?.batches) ? summary.batches : sumState.batches);
+
+  const students = overall.n_students ?? overall.student_count ?? overall.n ?? 0;
+  const maxPoss = Number(ts.max_possible ?? overall.max_score ?? 0) || null;
+  const meanRaw = ts.mean ?? overall.mean_score ?? overall.mean;
+  const medRaw = ts.median ?? overall.median_score ?? overall.median;
+  const q1Raw = ts.q1 ?? overall.q1;
+  const q3Raw = ts.q3 ?? overall.q3;
+  const iqrRaw = ts.iqr ?? overall.iqr;
+  const sdRaw = ts.sd ?? overall.sd_score ?? overall.sd ?? overall.std_dev;
+  const flagged = overall.n_review_flagged ?? overall.flagged_count ?? overall.needs_review_count ?? 0;
+
+  const meanPctSub = maxPoss && Number.isFinite(Number(meanRaw))
+    ? `of ${fmtStat(maxPoss, 1)} pts (${Math.round((Number(meanRaw) / maxPoss) * 100)}%)`
+    : (maxPoss ? `of ${fmtStat(maxPoss, 1)} pts` : '');
+
+  const meanVal = overall.mean_pct !== undefined
+    ? `${fmtStat(overall.mean_pct * (overall.mean_pct <= 1.001 ? 100 : 1), 1)}%`
+    : fmtStat(meanRaw, 2);
+  const medVal = overall.median_pct !== undefined
+    ? `${fmtStat(overall.median_pct * (overall.median_pct <= 1.001 ? 100 : 1), 1)}%`
+    : fmtStat(medRaw, 2);
+  const iqrVal = overall.iqr_pct !== undefined
+    ? `${fmtStat(overall.iqr_pct * (overall.iqr_pct <= 1.001 ? 100 : 1), 1)} pts`
+    : fmtStat(iqrRaw, 2);
+  const sdVal = overall.sd_pct !== undefined
+    ? `${fmtStat(overall.sd_pct * (overall.sd_pct <= 1.001 ? 100 : 1), 1)}%`
+    : fmtStat(sdRaw, 2);
 
   const tiles = [
-    { label: 'Students', value: String(students), sub: `${Array.isArray(summary?.batches) ? summary.batches.length : sumState.batches.length} batch(es)` },
-    { label: 'Mean', value: mean, sub: overall.max_score ? `of ${fmtStat(overall.max_score, 1)} pts` : '' },
-    { label: 'Median', value: median, sub: overall.q1 !== undefined && overall.q3 !== undefined ? `Q1 ${fmtStat(overall.q1, 1)} · Q3 ${fmtStat(overall.q3, 1)}` : '' },
-    { label: 'IQR', value: iqr, sub: 'middle 50% spread' },
-    { label: 'SD', value: sd, sub: 'std. deviation' },
+    { label: 'Students', value: String(students), sub: `${batchArr.length} batch${batchArr.length === 1 ? '' : 'es'}` },
+    { label: 'Mean', value: meanVal, sub: meanPctSub },
+    { label: 'Median', value: medVal, sub: q1Raw !== undefined && q3Raw !== undefined ? `Q1 ${fmtStat(q1Raw, 2)} · Q3 ${fmtStat(q3Raw, 2)}` : '' },
+    { label: 'IQR', value: iqrVal, sub: 'middle 50% spread' },
+    { label: 'SD', value: sdVal, sub: 'std. deviation' },
     { label: 'Flagged', value: String(flagged), sub: flagged > 0 ? 'review needed' : 'all clear' },
   ];
   for (const t of tiles) {
@@ -7205,17 +7230,20 @@ function renderSummaryKpis(summary) {
 
 function renderSummaryBatchCompare(summary) {
   if (!els.sumBatchCompareCard || !els.sumBatchComparePlot) return;
-  const batches = Array.isArray(summary?.batches) ? summary.batches : [];
+  const batches = Array.isArray(summary?.batch_summaries)
+    ? summary.batch_summaries
+    : (Array.isArray(summary?.batches) ? summary.batches : []);
   if (batches.length < 2) {
     els.sumBatchCompareCard.classList.add('hidden');
     return;
   }
   els.sumBatchCompareCard.classList.remove('hidden');
 
+  const fallbackMax = Number(summary?.overall_summary?.total_score_stats?.max_possible ?? summary?.overall?.max_score ?? 0) || null;
   const toPct = (v, maxS) => {
     const n = Number(v);
     if (!Number.isFinite(n)) return 0;
-    if (maxS && maxS > 0 && n > 1.001) return Math.max(0, Math.min(100, (n / maxS) * 100));
+    if (maxS && maxS > 0) return Math.max(0, Math.min(100, (n / maxS) * 100));
     return Math.max(0, Math.min(100, n <= 1.001 ? n * 100 : n));
   };
 
@@ -7253,14 +7281,15 @@ function renderSummaryBatchCompare(summary) {
 
   batches.forEach((b, idx) => {
     const cy = topPad + idx * rowH + rowH * 0.5;
-    const maxS = Number(b.max_score ?? summary?.overall?.max_score ?? 0) || null;
-    const minP = toPct(b.min_pct ?? b.min_score ?? b.min, maxS);
-    const q1P = toPct(b.q1_pct ?? b.q1 ?? minP, maxS);
-    const medP = toPct(b.median_pct ?? b.median_score ?? b.median, maxS);
-    const q3P = toPct(b.q3_pct ?? b.q3 ?? medP, maxS);
-    const maxP = toPct(b.max_pct ?? b.max_score_observed ?? b.max ?? q3P, maxS);
-    const meanP = toPct(b.mean_pct ?? b.mean_score ?? b.mean, maxS);
-    const nVal = b.student_count ?? b.n_students ?? b.n ?? '?';
+    const ts = b.total_score_stats || {};
+    const maxS = Number(ts.max_possible ?? b.max_score ?? fallbackMax ?? 0) || null;
+    const minP = b.min_pct !== undefined ? toPct(b.min_pct, null) : toPct(ts.min ?? b.min_score ?? b.min, maxS);
+    const q1P = b.q1_pct !== undefined ? toPct(b.q1_pct, null) : toPct(ts.q1 ?? b.q1 ?? minP, maxS);
+    const medP = b.median_pct !== undefined ? toPct(b.median_pct, null) : toPct(ts.median ?? b.median_score ?? b.median, maxS);
+    const q3P = b.q3_pct !== undefined ? toPct(b.q3_pct, null) : toPct(ts.q3 ?? b.q3 ?? medP, maxS);
+    const maxP = b.max_pct !== undefined ? toPct(b.max_pct, null) : toPct(ts.max ?? b.max_score_observed ?? b.max ?? q3P, maxS);
+    const meanP = b.mean_pct !== undefined ? toPct(b.mean_pct, null) : toPct(ts.mean ?? b.mean_score ?? b.mean, maxS);
+    const nVal = b.n_students ?? b.student_count ?? b.n ?? '?';
 
     const label = document.createElementNS(NS, 'text');
     label.setAttribute('x', leftPad - 10); label.setAttribute('y', cy + 4);
@@ -7330,7 +7359,9 @@ function renderSummaryDistributions(summary) {
     }
   }
 
-  const items = Array.isArray(summary?.items || summary?.problems) ? (summary.items || summary.problems) : [];
+  const items = Array.isArray(summary?.problem_summaries)
+    ? summary.problem_summaries
+    : (Array.isArray(summary?.items) ? summary.items : (Array.isArray(summary?.problems) ? summary.problems : []));
   if (items.length === 0) {
     els.sumDistributionsWrap.textContent = 'No per-problem distribution data returned.';
     return;
@@ -7339,13 +7370,28 @@ function renderSummaryDistributions(summary) {
   for (const item of items) {
     const label = String(item.problem_label ?? item.label ?? item.problem ?? 'Problem');
     const maxPts = Number(item.max_points ?? item.points_max ?? 1) || 1;
-    const dist = Array.isArray(item.distribution)
-      ? item.distribution
-      : (item.score_counts && typeof item.score_counts === 'object'
-          ? Object.entries(item.score_counts).map(([score, count]) => ({ score: Number(score), count: Number(count) }))
-          : []);
-    dist.sort((a, b) => Number(a.score) - Number(b.score));
-    const totalCount = dist.reduce((acc, d) => acc + (Number(d.count) || 0), 0) || 1;
+    let dist = [];
+    if (Array.isArray(item.score_counts)) {
+      dist = item.score_counts.map((d) => ({
+        score: Number(d.points ?? d.score ?? 0),
+        count: Number(d.count ?? 0),
+        proportion: d.proportion !== undefined ? Number(d.proportion) : null,
+      }));
+    } else if (Array.isArray(item.distribution)) {
+      dist = item.distribution.map((d) => ({
+        score: Number(d.points ?? d.score ?? 0),
+        count: Number(d.count ?? 0),
+        proportion: d.proportion !== undefined ? Number(d.proportion) : null,
+      }));
+    } else if (item.score_counts && typeof item.score_counts === 'object') {
+      dist = Object.entries(item.score_counts).map(([score, count]) => ({
+        score: Number(score),
+        count: Number(count),
+        proportion: null,
+      }));
+    }
+    dist.sort((a, b) => a.score - b.score);
+    const totalCount = dist.reduce((acc, d) => acc + (d.count || 0), 0) || 1;
 
     const row = document.createElement('div');
     row.className = 'sum-dist-row';
@@ -7354,16 +7400,17 @@ function renderSummaryDistributions(summary) {
     pCell.className = 'sum-dist-prob';
     pCell.textContent = `Problem ${label}`;
     const maxSub = document.createElement('small');
-    maxSub.textContent = `${fmtStat(maxPts, 2)} pts max`;
+    const obsTxt = item.n_observed !== undefined ? ` · n=${item.n_observed}` : '';
+    maxSub.textContent = `${fmtStat(maxPts, 2)} pts max${obsTxt}`;
     pCell.appendChild(maxSub);
 
     const bar = document.createElement('div');
     bar.className = 'sum-stacked-bar';
     for (const d of dist) {
-      const cnt = Number(d.count) || 0;
+      const cnt = d.count || 0;
       if (cnt <= 0) continue;
-      const pct = (cnt / totalCount) * 100;
-      const prop = maxPts > 0 ? Number(d.score) / maxPts : 0;
+      const pct = d.proportion !== null && Number.isFinite(d.proportion) ? d.proportion * 100 : (cnt / totalCount) * 100;
+      const prop = maxPts > 0 ? d.score / maxPts : 0;
       const { bg, fg } = propToColor(prop);
       const seg = document.createElement('div');
       seg.className = 'sum-bar-seg';
@@ -7377,12 +7424,16 @@ function renderSummaryDistributions(summary) {
 
     const stats = document.createElement('div');
     stats.className = 'sum-dist-stats';
-    const meanPct = item.mean_pct !== undefined ? fmtPct(item.mean_pct) : fmtPct((Number(item.mean_score ?? item.mean) || 0) / maxPts);
+    const meanVal = item.mean ?? item.mean_score;
+    const medVal = item.median ?? item.median_score;
+    const pctVal = item.pct_mean ?? item.mean_pct;
+    const ritVal = item.corrected_item_total_correlation ?? item.r_it ?? item.corrected_item_total_r;
+    const meanPct = pctVal !== undefined && pctVal !== null ? fmtPct(pctVal) : fmtPct((Number(meanVal) || 0) / maxPts);
     const statCells = [
-      ['Mean', fmtStat(item.mean_score ?? item.mean, 2)],
-      ['Med', fmtStat(item.median_score ?? item.median, 2)],
+      ['Mean', fmtStat(meanVal, 2)],
+      ['Med', fmtStat(medVal, 2)],
       ['%', meanPct],
-      ['r_it', fmtStat(item.r_it ?? item.corrected_item_total_r, 2)],
+      ['r_it', ritVal !== null && ritVal !== undefined ? fmtStat(ritVal, 2) : '—'],
     ];
     for (const [k, v] of statCells) {
       const sp = document.createElement('span');
@@ -7463,16 +7514,27 @@ function renderSummaryReteach(summary) {
 function renderSummaryGroups(summary, nameMap) {
   if (!els.sumGroupsWrap) return;
   els.sumGroupsWrap.innerHTML = '';
-  const groups = Array.isArray(summary?.student_groups ?? summary?.groups) ? (summary.student_groups ?? summary.groups) : [];
+  const grouping = summary?.grouping || {};
+  const groups = Array.isArray(grouping.clusters)
+    ? grouping.clusters
+    : (Array.isArray(summary?.student_groups) ? summary.student_groups : (Array.isArray(summary?.groups) ? summary.groups : []));
   if (els.sumGroupsMeta) {
-    els.sumGroupsMeta.textContent = groups.length > 0
-      ? `${groups.length} group${groups.length === 1 ? '' : 's'} (min size ${els.sumMinGroupSize?.value || 3})`
-      : '';
+    if (groups.length > 0) {
+      const minG = grouping.min_group_size ?? els.sumMinGroupSize?.value ?? 3;
+      const sil = grouping.mean_silhouette !== undefined && grouping.mean_silhouette !== null
+        ? ` · silhouette ${fmtStat(grouping.mean_silhouette, 2)}`
+        : '';
+      els.sumGroupsMeta.textContent = `${groups.length} group${groups.length === 1 ? '' : 's'} (min size ${minG}${sil})`;
+    } else {
+      els.sumGroupsMeta.textContent = '';
+    }
   }
   if (groups.length === 0) {
     const note = document.createElement('p');
     note.className = 'muted';
-    note.textContent = 'No groups formed at the selected minimum group size.';
+    note.textContent = grouping.too_few_students
+      ? 'Too few students to form groups at the selected minimum group size.'
+      : 'No groups formed at the selected minimum group size.';
     els.sumGroupsWrap.appendChild(note);
     return;
   }
@@ -7485,22 +7547,30 @@ function renderSummaryGroups(summary, nameMap) {
     head.className = 'sum-group-head';
     const title = document.createElement('h4');
     title.className = 'sum-group-title';
-    title.textContent = String(g.label ?? g.profile_label ?? g.group_id ?? 'Group');
-    const members = Array.isArray(g.members ?? g.submission_ids) ? (g.members ?? g.submission_ids) : [];
+    const prefix = g.cluster_id ? `${g.cluster_id}: ` : '';
+    title.textContent = `${prefix}${String(g.label ?? g.profile_label ?? 'Group')}`;
+    const members = Array.isArray(g.submission_ids ?? g.members) ? (g.submission_ids ?? g.members) : [];
     const nPill = document.createElement('span');
     nPill.className = 'pill';
-    nPill.textContent = `n=${members.length}`;
+    nPill.textContent = `n=${g.size ?? members.length}`;
     head.append(title, nPill);
     card.appendChild(head);
 
+    if (g.summary) {
+      const sP = document.createElement('p');
+      sP.className = 'sum-reteach-text';
+      sP.textContent = String(g.summary);
+      card.appendChild(sP);
+    }
+
     const chipRow = document.createElement('div');
     chipRow.className = 'sum-chip-row';
-    const addChips = (arr, cls, prefix) => {
+    const addChips = (arr, cls, chipPrefix) => {
       if (!Array.isArray(arr)) return;
       for (const it of arr) {
         const ch = document.createElement('span');
         ch.className = `sum-chip ${cls}`;
-        ch.textContent = `${prefix}: P${String(it).replace(/^problem\s+/i, '')}`;
+        ch.textContent = `${chipPrefix}: P${String(it).replace(/^problem\s+/i, '')}`;
         chipRow.appendChild(ch);
       }
     };
@@ -7531,21 +7601,119 @@ function renderSummaryGroups(summary, nameMap) {
 function renderSummaryHeatmap(summary, nameMap) {
   if (!els.sumHeatmapWrap) return;
   els.sumHeatmapWrap.innerHTML = '';
+
+  const hm = summary?.grouping?.heatmap;
+  const probSummaries = Array.isArray(summary?.problem_summaries) ? summary.problem_summaries : [];
+  const maxByProb = new Map();
+  for (const ps of probSummaries) {
+    const k = String(ps.problem_label ?? '').trim();
+    if (k) maxByProb.set(k, Number(ps.max_points ?? 1) || 1);
+  }
+
+  // Primary schema: grouping.heatmap { student_ids, problem_labels, values, cluster_assignments }
+  if (hm && Array.isArray(hm.student_ids) && Array.isArray(hm.problem_labels) && Array.isArray(hm.values)) {
+    const studentIds = hm.student_ids;
+    const probLabels = hm.problem_labels;
+    const values = hm.values;
+    const assigns = Array.isArray(hm.cluster_assignments) ? hm.cluster_assignments : [];
+
+    if (studentIds.length === 0 || probLabels.length === 0) {
+      els.sumHeatmapWrap.textContent = 'No student-by-item matrix data returned.';
+      return;
+    }
+
+    const rows = studentIds.map((sid, idx) => {
+      const rowVals = Array.isArray(values[idx]) ? values[idx] : [];
+      const observed = rowVals.filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number);
+      const meanProp = observed.length > 0 ? observed.reduce((a, b) => a + b, 0) / observed.length : null;
+      return { sid, group: String(assigns[idx] ?? ''), rowVals, meanProp };
+    });
+
+    rows.sort((a, b) => {
+      if (a.group !== b.group) return a.group.localeCompare(b.group);
+      return (b.meanProp ?? -1) - (a.meanProp ?? -1);
+    });
+
+    const table = document.createElement('table');
+    table.className = 'sum-heatmap-table';
+    const thead = document.createElement('thead');
+    const hrow = document.createElement('tr');
+    const thName = document.createElement('th');
+    thName.className = 'sum-hm-name-col';
+    thName.textContent = 'Student';
+    hrow.appendChild(thName);
+    for (const p of probLabels) {
+      const th = document.createElement('th');
+      th.textContent = `P${String(p).replace(/^problem\s+/i, '')}`;
+      hrow.appendChild(th);
+    }
+    const thAvg = document.createElement('th');
+    thAvg.textContent = 'Mean %';
+    hrow.appendChild(thAvg);
+    thead.appendChild(hrow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    let prevGroup = null;
+    for (const r of rows) {
+      const tr = document.createElement('tr');
+      if (prevGroup !== null && r.group !== prevGroup) tr.classList.add('sum-hm-group-sep');
+      prevGroup = r.group;
+
+      const disp = displayStudentLabel(r.sid, nameMap);
+      const tdName = document.createElement('td');
+      tdName.className = 'sum-hm-name';
+      tdName.textContent = r.group ? `${disp.text} (${r.group})` : disp.text;
+      if (disp.hasLocalName) tdName.title = disp.subId;
+      tr.appendChild(tdName);
+
+      probLabels.forEach((p, j) => {
+        const raw = r.rowVals[j];
+        const td = document.createElement('td');
+        td.className = 'sum-hm-cell';
+        if (raw === null || raw === undefined || !Number.isFinite(Number(raw))) {
+          td.style.background = '#f1f5f9';
+          td.style.color = '#94a3b8';
+          td.textContent = '—';
+          td.title = `${disp.text} · P${p}: Missing / not observed`;
+        } else {
+          const prop = Math.max(0, Math.min(1, Number(raw)));
+          const { bg, fg } = propToColor(prop);
+          const pct = Math.round(prop * 100);
+          td.style.background = bg;
+          td.style.color = fg;
+          td.textContent = `${pct}%`;
+          const maxP = maxByProb.get(String(p).trim());
+          const ptsHint = maxP ? ` (${fmtStat(prop * maxP, 2)}/${fmtStat(maxP, 2)} pts)` : '';
+          td.title = `${disp.text} · P${p}: ${pct}%${ptsHint}`;
+        }
+        tr.appendChild(td);
+      });
+
+      const tdAvg = document.createElement('td');
+      tdAvg.className = 'sum-hm-total';
+      tdAvg.textContent = r.meanProp !== null ? `${Math.round(r.meanProp * 100)}%` : '—';
+      tr.appendChild(tdAvg);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    els.sumHeatmapWrap.appendChild(table);
+    return;
+  }
+
+  // Fallback for legacy summary.students schema
   const items = Array.isArray(summary?.items || summary?.problems) ? (summary.items || summary.problems) : [];
   const students = Array.isArray(summary?.students) ? summary.students.slice() : [];
   if (students.length === 0 || items.length === 0) {
     els.sumHeatmapWrap.textContent = 'No student-by-item matrix data returned.';
     return;
   }
-
-  // Sort by group_id/cluster then total score descending
   students.sort((a, b) => {
     const ga = String(a.group_id ?? a.cluster_id ?? '');
     const gb = String(b.group_id ?? b.cluster_id ?? '');
     if (ga !== gb) return ga.localeCompare(gb);
     return (Number(b.total_score ?? b.total_pct ?? 0) - Number(a.total_score ?? a.total_pct ?? 0));
   });
-
   const table = document.createElement('table');
   table.className = 'sum-heatmap-table';
   const thead = document.createElement('thead');
@@ -7598,7 +7766,7 @@ function renderSummaryHeatmap(summary, nameMap) {
         td.style.background = bg;
         td.style.color = fg;
         td.textContent = fmtStat(val, 2);
-        td.title = `${disp.text} · P${pKey}: ${fmtStat(val, 2)} / ${fmtStat(maxPts, 2)} (${Math.round(Math.max(0, Math.min(1, prop)) * 100)}%)`;
+        td.title = `${disp.text} · P${pKey}: ${fmtStat(val, 2)} / ${fmtStat(maxPts, 2)}`;
       }
       tr.appendChild(td);
     }
