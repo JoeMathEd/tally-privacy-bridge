@@ -1,3 +1,4 @@
+import { initModeIndicator } from './js/mode-indicator.js';
 // TALLY Privacy Bridge v32 — Thin ES module bootstrapper & tab router.
 
 import {
@@ -576,6 +577,7 @@ hooks.onReviewStateSaved = updateRcButtons;
 hooks.switchTab = switchTab;
 hooks.updateLiveControls = updateLiveControls;
 
+initModeIndicator();
 bindSummaryEvents();
 bindNameMatchEvents();
 initApiSettings();

@@ -1,3 +1,4 @@
+import { beginMode } from './mode-indicator.js';
 // TALLY Privacy Bridge v32 — Live Cloud Run workflow (/ocr-page, /regrade, /cluster, /generate-rubric).
 
 import {
@@ -68,6 +69,8 @@ export function sleepWithSignal(ms, signal) {
 }
 
 export async function fetchOcrPageWithRetry(url, form, signal) {
+  const endMode = beginMode('ai', 'OCR on anonymized page (no names)');
+  try {
   const retryableStatuses = new Set([429, 502, 503, 504]);
   for (let attempt = 0; attempt <= OCR_MAX_RETRIES; attempt += 1) {
     let resp;
@@ -97,6 +100,7 @@ export async function fetchOcrPageWithRetry(url, form, signal) {
     await sleepWithSignal(delay, signal);
   }
   throw new Error('Max retries exceeded for /ocr-page');
+  } finally { endMode(); }
 }
 
 export const BLANK_PDF_TARGET_WIDTH = 1400;
@@ -1296,11 +1300,17 @@ export async function ocrSingleImageForRubric(blob, fileName, widthPx = 0, heigh
   form.append('width_px', String(widthPx || 0));
   form.append('height_px', String(heightPx || 0));
 
-  const resp = await fetch(`${baseUrl}/ocr-page`, {
-    method: 'POST',
-    headers: buildApiHeaders(false),
-    body: form,
-  });
+  const endMode = beginMode('ai', 'OCR on anonymized page (no names)');
+  let resp;
+  try {
+    resp = await fetch(`${baseUrl}/ocr-page`, {
+      method: 'POST',
+      headers: buildApiHeaders(false),
+      body: form,
+    });
+  } finally {
+    endMode();
+  }
   const bodyText = await resp.text();
   if (!resp.ok) {
     throw new Error(formatApiError(null, resp.status, bodyText));
@@ -1332,11 +1342,17 @@ export async function callGenerateRubricJson({
     throw new Error('Could not find problem text to send to /generate-rubric.');
   }
 
-  const resp = await fetch(`${baseUrl}/generate-rubric`, {
-    method: 'POST',
-    headers: buildApiHeaders(true),
-    body: JSON.stringify(payload),
-  });
+  const endMode = beginMode('ai', 'Drafting rubric from anonymized prompt');
+  let resp;
+  try {
+    resp = await fetch(`${baseUrl}/generate-rubric`, {
+      method: 'POST',
+      headers: buildApiHeaders(true),
+      body: JSON.stringify(payload),
+    });
+  } finally {
+    endMode();
+  }
   const bodyText = await resp.text();
   if (!resp.ok) {
     throw new Error(formatApiError(null, resp.status, bodyText));
@@ -1821,14 +1837,20 @@ export async function runGradeAllPages() {
 
   try {
     // 1. Instant zero-AI /regrade
-    const regradeResp = await fetch(`${baseUrl}/regrade`, {
-      method: 'POST',
-      headers: buildApiHeaders(true),
-      body: JSON.stringify({
-        ocr_pages: buildApiOcrPagesPayload(),
-        rubric: buildApiRubricPayload(),
-      }),
-    });
+    const endRegradeMode = beginMode('math', 'Deterministic math engine check');
+    let regradeResp;
+    try {
+      regradeResp = await fetch(`${baseUrl}/regrade`, {
+        method: 'POST',
+        headers: buildApiHeaders(true),
+        body: JSON.stringify({
+          ocr_pages: buildApiOcrPagesPayload(),
+          rubric: buildApiRubricPayload(),
+        }),
+      });
+    } finally {
+      endRegradeMode();
+    }
     const regradeText = await regradeResp.text();
     if (!regradeResp.ok) {
       throw new Error(formatApiError(null, regradeResp.status, regradeText));
@@ -1872,11 +1894,17 @@ export async function runGradeAllPages() {
       );
       tallySet('thinking', 'Grouping open-ended responses…');
 
-      const clusterResp = await fetch(`${baseUrl}/cluster`, {
-        method: 'POST',
-        headers: buildApiHeaders(true),
-        body: JSON.stringify(buildClusterRequestBody()),
-      });
+      const endClusterMode = beginMode('ai', 'Clustering anonymous student errors');
+      let clusterResp;
+      try {
+        clusterResp = await fetch(`${baseUrl}/cluster`, {
+          method: 'POST',
+          headers: buildApiHeaders(true),
+          body: JSON.stringify(buildClusterRequestBody()),
+        });
+      } finally {
+        endClusterMode();
+      }
       const clusterText = await clusterResp.text();
       if (!clusterResp.ok) {
         throw new Error(formatApiError(null, clusterResp.status, clusterText));
@@ -2081,14 +2109,20 @@ export async function runRegrade() {
   tallySet('focused', 'Regrading with your rubric (zero AI)…');
 
   try {
-    const resp = await fetch(`${baseUrl}/regrade`, {
-      method: 'POST',
-      headers: buildApiHeaders(true),
-      body: JSON.stringify({
-        ocr_pages: buildApiOcrPagesPayload(),
-        rubric: buildApiRubricPayload(),
-      }),
-    });
+    const endMode = beginMode('math', 'Deterministic math engine check');
+    let resp;
+    try {
+      resp = await fetch(`${baseUrl}/regrade`, {
+        method: 'POST',
+        headers: buildApiHeaders(true),
+        body: JSON.stringify({
+          ocr_pages: buildApiOcrPagesPayload(),
+          rubric: buildApiRubricPayload(),
+        }),
+      });
+    } finally {
+      endMode();
+    }
     const bodyText = await resp.text();
     if (!resp.ok) {
       throw new Error(formatApiError(null, resp.status, bodyText));
@@ -2192,11 +2226,17 @@ export async function runCluster() {
       tallySet('thinking', msg);
 
       try {
-        const resp = await fetch(`${baseUrl}/cluster`, {
-          method: 'POST',
-          headers: buildApiHeaders(true),
-          body: JSON.stringify(buildSingleProblemClusterBody(label, entry, liveState.ocrPages)),
-        });
+        const endMode = beginMode('ai', `Clustering anonymous student errors (Problem ${label})`);
+        let resp;
+        try {
+          resp = await fetch(`${baseUrl}/cluster`, {
+            method: 'POST',
+            headers: buildApiHeaders(true),
+            body: JSON.stringify(buildSingleProblemClusterBody(label, entry, liveState.ocrPages)),
+          });
+        } finally {
+          endMode();
+        }
         const bodyText = await resp.text();
         if (!resp.ok) {
           throw new Error(formatApiError(null, resp.status, bodyText));

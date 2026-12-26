@@ -1,3 +1,4 @@
+import { logModeEvent } from './mode-indicator.js';
 // TALLY Privacy Bridge v32 — Step 1 Hide Names & PDF redaction box editor.
 
 import {
@@ -1031,6 +1032,7 @@ export async function runSanitization() {
     els.downloadCsvBtn.textContent = 'Download Lookup CSV';
     updateDownloadStepUI();
     els.doneBanner.classList.remove('hidden');
+    logModeEvent('local', `Sanitized ${liveState.sanitizedPages.length} page${liveState.sanitizedPages.length === 1 ? '' : 's'} locally (names removed)`);
     els.ocrRunBtn.focus();
     tallySet('wave', `Names hidden! Ready to read your ${totalPages} anonymized page${totalPages === 1 ? '' : 's'}.`);
   } catch (err) {

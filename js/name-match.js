@@ -1,3 +1,4 @@
+import { logModeEvent } from './mode-indicator.js';
 // TALLY Privacy Bridge v32 — Step 4 Match Names drawer (STRICTLY RAM-ONLY).
 // Never writes names, rosters, or crop strips to storage or any network API.
 
@@ -441,6 +442,7 @@ export function exportMatchedLookupCsv() {
   const url = URL.createObjectURL(blob);
   triggerDownload(url, `lookup_matched_${getFileStem(fbState.pdfFileName || state.pdfFileName || 'class')}.csv`);
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+  logModeEvent('local', 'Exported matched lookup CSV locally (names never left browser)');
 }
 
 export function bindNameMatchEvents() {

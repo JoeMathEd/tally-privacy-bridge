@@ -1,3 +1,4 @@
+import { logModeEvent } from './mode-indicator.js';
 // TALLY Privacy Bridge v32 — Step 3 Apply Feedback & annotated PDF export.
 
 import {
@@ -1006,6 +1007,7 @@ export async function exportAnnotatedPdf() {
     const outName = `annotated_${fbState.pdfFileStem}.pdf`;
     const url = URL.createObjectURL(outBlob);
     triggerDownload(url, outName);
+    logModeEvent('local', `Stamped & exported annotated PDF locally (${fbState.matchedPages.length} pages)`);
     setTimeout(() => URL.revokeObjectURL(url), 5000);
 
     els.fbDoneText.textContent = `Downloaded ${outName} (${total} page${total === 1 ? '' : 's'} stamped).`;

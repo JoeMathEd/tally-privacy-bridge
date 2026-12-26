@@ -12,7 +12,8 @@
   <link rel="stylesheet" href="./vendor/katex/katex.min.css" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body>
+<body data-execution-mode="local">
+  <div id="privacy-mode-topbar" class="privacy-mode-topbar" aria-hidden="true"></div>
   <header class="site-header">
     <div class="container header-inner">
       <div class="brand">
@@ -24,6 +25,36 @@
       </div>
 
       <div class="header-right">
+        <div class="privacy-mode-wrap">
+          <button
+            id="privacy-mode-pill"
+            class="privacy-mode-pill"
+            type="button"
+            data-mode="local"
+            aria-expanded="false"
+            aria-controls="privacy-activity-popover"
+            title="Live execution mode — click to view recent RAM-only activity"
+          >
+            <span class="pm-dot" aria-hidden="true"></span>
+            <span id="privacy-mode-icon" class="pm-icon" aria-hidden="true">🔒</span>
+            <span id="privacy-mode-label" class="pm-label">Local only · Names stay on your device</span>
+            <span id="privacy-activity-count" class="pm-count-badge hidden" aria-hidden="true"></span>
+          </button>
+
+          <div id="privacy-activity-popover" class="privacy-activity-popover hidden" role="dialog" aria-label="Recent privacy mode activity">
+            <div class="pm-popover-head">
+              <div>
+                <strong>Activity log</strong>
+                <small>RAM-only · Never saved or sent</small>
+              </div>
+              <div class="pm-popover-actions">
+                <button id="privacy-activity-clear" class="btn btn-ghost btn-xs" type="button">Clear</button>
+                <button id="privacy-activity-close" class="btn btn-ghost btn-xs" type="button" aria-label="Close activity log">✕</button>
+              </div>
+            </div>
+            <ul id="privacy-activity-list" class="pm-activity-list"></ul>
+          </div>
+        </div>
         <button id="advanced-toggle" class="btn btn-ghost btn-sm gear-btn" type="button" aria-expanded="false" aria-controls="advanced-drawer" title="Advanced settings">
           <span aria-hidden="true">⚙</span> Advanced
         </button>

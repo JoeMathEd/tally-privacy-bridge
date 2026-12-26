@@ -191,3 +191,55 @@ describe('normalizeSummaryPayload', () => {
     assert.equal(norm.heatmap, null);
   });
 });
+
+import {
+  MAX_ACTIVITY_ENTRIES,
+  resolveActiveMode,
+  formatActivityEntry,
+  appendActivityEntry,
+  beginMode,
+  getActivityLog,
+  resetModeIndicatorState,
+} from '../js/mode-indicator.js';
+
+describe('Privacy Mode Indicator helpers', () => {
+  it('resolves active mode with strict precedence ai > math > local', () => {
+    assert.equal(resolveActiveMode({ local: 0, math: 0, ai: 0 }), 'local');
+    assert.equal(resolveActiveMode({ local: 2, math: 0, ai: 0 }), 'local');
+    assert.equal(resolveActiveMode({ local: 1, math: 1, ai: 0 }), 'math');
+    assert.equal(resolveActiveMode({ local: 1, math: 2, ai: 1 }), 'ai');
+    assert.equal(resolveActiveMode({ ai: 1 }), 'ai');
+    assert.equal(resolveActiveMode({}), 'local');
+  });
+
+  it('formats activity entries and caps the RAM-only log at MAX_ACTIVITY_ENTRIES (newest-first)', () => {
+    const fixedDate = new Date('2026-12-26T14:05:09');
+    const entry = formatActivityEntry('ai', 'Summary + AI reteach tips (anonymous scores only)', fixedDate);
+    assert.equal(entry.timestamp, '14:05:09');
+    assert.equal(entry.mode, 'ai');
+    assert.equal(entry.badge, 'Safe AI');
+    assert.equal(entry.message, 'Summary + AI reteach tips (anonymous scores only)');
+
+    let log = [];
+    for (let i = 1; i <= 20; i += 1) {
+      log = appendActivityEntry(log, formatActivityEntry('math', `Check ${i}`, fixedDate));
+    }
+    assert.equal(log.length, MAX_ACTIVITY_ENTRIES);
+    assert.equal(log[0].message, 'Check 20');
+    assert.equal(log[log.length - 1].message, 'Check 6');
+  });
+
+  it('tracks ref-counted beginMode calls in RAM only and resets cleanly', () => {
+    resetModeIndicatorState();
+    const endAi = beginMode('ai', 'OCR on anonymized page (no names)');
+    const endMath = beginMode('math', 'Deterministic math engine check');
+    assert.equal(getActivityLog().length, 2);
+    assert.equal(getActivityLog()[0].mode, 'math');
+    assert.equal(getActivityLog()[1].mode, 'ai');
+    endAi();
+    endAi(); // idempotent double-end
+    endMath();
+    resetModeIndicatorState();
+    assert.equal(getActivityLog().length, 0);
+  });
+});

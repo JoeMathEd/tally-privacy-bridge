@@ -1,3 +1,4 @@
+import { beginMode } from './mode-indicator.js';
 // TALLY Privacy Bridge v32 — Step 4 Class Summary (anonymized POST /summarize).
 
 import { els, fbState, rcState, sumState } from './state.js';
@@ -818,6 +819,12 @@ export async function generateClassSummary() {
     include_ai_recommendations: Boolean(els.sumIncludeAi?.checked),
   };
 
+  const endMode = beginMode(
+    payload.include_ai_recommendations ? 'ai' : 'math',
+    payload.include_ai_recommendations
+      ? 'Summary + AI reteach tips (anonymous scores only)'
+      : 'Computing summary stats (no AI)'
+  );
   try {
     const resp = await fetch(`${baseUrl}/summarize`, {
       method: 'POST',
@@ -839,6 +846,7 @@ export async function generateClassSummary() {
     showInlineError(els.sumError, msg);
     if (els.sumStatus) els.sumStatus.classList.add('hidden');
   } finally {
+    endMode();
     sumState.isRunning = false;
     updateSummaryControls();
   }
