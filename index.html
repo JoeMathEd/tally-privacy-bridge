@@ -107,6 +107,13 @@
           <small>Stamp feedback onto originals</small>
         </span>
       </button>
+      <button id="step-btn-4" class="wizard-step wizard-step--quiet" type="button" role="tab" aria-selected="false" aria-controls="panel-summary">
+        <span class="wizard-num" aria-hidden="true">4</span>
+        <span class="wizard-label">
+          <strong>Class Summary</strong>
+          <small>Distributions, reteach &amp; groups</small>
+        </span>
+      </button>
     </nav>
   </header>
 
@@ -709,6 +716,104 @@
           <span aria-hidden="true">✓</span> <span id="fb-done-text">Annotated PDF ready.</span>
         </div>
       </section>
+    </div>
+
+    <!-- ============================================================ -->
+    <!-- STEP 4: CLASS SUMMARY                                         -->
+    <!-- ============================================================ -->
+    <div id="panel-summary" class="hidden" role="tabpanel" aria-labelledby="step-btn-4">
+      <section class="card">
+        <div class="card-head-split">
+          <div>
+            <h2>Class Summary</h2>
+            <p class="hint-lg">Compare batches, inspect per-problem score distributions, and plan reteach groups using anonymous <code>SUB-XXXX</code> data only.</p>
+          </div>
+          <span class="privacy-chip"><span class="dot" aria-hidden="true"></span> Student names stay local</span>
+        </div>
+
+        <div class="sum-upload-row">
+          <label id="sum-dropzone" class="dropzone sum-dropzone" for="sum-files-input">
+            <input id="sum-files-input" type="file" accept="application/json,.json" multiple />
+            <span class="dropzone-title">Drop or choose one or more <code>feedback.json</code> files</span>
+            <span class="dropzone-sub">Upload multiple class periods to compare side by side</span>
+          </label>
+          <div class="sum-quick-add">
+            <button id="sum-add-current-btn" class="btn btn-secondary" type="button">
+              Add current session's graded results
+            </button>
+            <span id="sum-current-hint" class="hint">Uses the latest Step 2/3 merged feedback in memory.</span>
+          </div>
+        </div>
+
+        <div id="sum-batch-list" class="sum-batch-list"></div>
+
+        <div class="sum-controls-bar">
+          <div class="field sum-min-group-field">
+            <label for="sum-min-group-size">Min group size</label>
+            <input id="sum-min-group-size" type="number" min="2" max="20" step="1" value="3" />
+          </div>
+          <label class="checkbox-inline" for="sum-include-ai">
+            <input id="sum-include-ai" type="checkbox" checked />
+            <span>Include AI reteach suggestions</span>
+          </label>
+          <label class="checkbox-inline" for="sum-show-names">
+            <input id="sum-show-names" type="checkbox" checked />
+            <span>Show student names (local only)</span>
+          </label>
+          <div class="sum-controls-actions">
+            <button id="sum-generate-btn" class="btn btn-primary" type="button" disabled>
+              Generate Summary
+            </button>
+            <button id="sum-export-btn" class="btn btn-secondary" type="button" disabled>
+              Export Summary JSON
+            </button>
+          </div>
+        </div>
+
+        <p id="sum-status" class="meta-line hidden" role="status" aria-live="polite"></p>
+        <p id="sum-error" class="inline-error hidden" role="alert"></p>
+      </section>
+
+      <div id="sum-results" class="sum-results hidden">
+        <section class="card">
+          <h3>Overall Summary</h3>
+          <div id="sum-kpi-strip" class="sum-kpi-grid"></div>
+        </section>
+
+        <section id="sum-batch-compare-card" class="card hidden">
+          <h3>Batch Comparison <span class="optional">(0%–100% scale · min–max whisker, Q1–Q3 box, median tick, mean dot)</span></h3>
+          <div id="sum-batch-compare-plot" class="sum-batch-plot"></div>
+        </section>
+
+        <section id="sum-distributions-card" class="card">
+          <div class="card-head-split">
+            <h3>Per-Problem Score Distributions</h3>
+            <div id="sum-dist-legend" class="sum-legend"></div>
+          </div>
+          <div id="sum-distributions-wrap" class="sum-dist-wrap"></div>
+        </section>
+
+        <section id="sum-reteach-card" class="card">
+          <h3>Suggested Reteach Topics</h3>
+          <div id="sum-reteach-wrap" class="sum-reteach-wrap"></div>
+        </section>
+
+        <section id="sum-groups-card" class="card">
+          <div class="card-head-split">
+            <h3>Student Groups</h3>
+            <span id="sum-groups-meta" class="muted"></span>
+          </div>
+          <div id="sum-groups-wrap" class="sum-group-grid"></div>
+        </section>
+
+        <section id="sum-heatmap-card" class="card">
+          <div class="card-head-split">
+            <h3>Item-by-Student Heatmap</h3>
+            <span class="muted">Rows sorted by group, then total score · Hover any cell for exact score</span>
+          </div>
+          <div id="sum-heatmap-wrap" class="sum-heatmap-wrap"></div>
+        </section>
+      </div>
     </div>
   </main>
 

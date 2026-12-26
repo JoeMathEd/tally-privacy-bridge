@@ -103,9 +103,33 @@ const els = {
   stepBtn1: document.getElementById('step-btn-1'),
   stepBtn2: document.getElementById('step-btn-2'),
   stepBtn3: document.getElementById('step-btn-3'),
+  stepBtn4: document.getElementById('step-btn-4'),
   panelHide: document.getElementById('panel-hide'),
   panelReview: document.getElementById('panel-review'),
   panelDownload: document.getElementById('panel-download'),
+  panelSummary: document.getElementById('panel-summary'),
+  sumDropzone: document.getElementById('sum-dropzone'),
+  sumFilesInput: document.getElementById('sum-files-input'),
+  sumAddCurrentBtn: document.getElementById('sum-add-current-btn'),
+  sumCurrentHint: document.getElementById('sum-current-hint'),
+  sumBatchList: document.getElementById('sum-batch-list'),
+  sumMinGroupSize: document.getElementById('sum-min-group-size'),
+  sumIncludeAi: document.getElementById('sum-include-ai'),
+  sumShowNames: document.getElementById('sum-show-names'),
+  sumGenerateBtn: document.getElementById('sum-generate-btn'),
+  sumExportBtn: document.getElementById('sum-export-btn'),
+  sumStatus: document.getElementById('sum-status'),
+  sumError: document.getElementById('sum-error'),
+  sumResults: document.getElementById('sum-results'),
+  sumKpiStrip: document.getElementById('sum-kpi-strip'),
+  sumBatchCompareCard: document.getElementById('sum-batch-compare-card'),
+  sumBatchComparePlot: document.getElementById('sum-batch-compare-plot'),
+  sumDistLegend: document.getElementById('sum-dist-legend'),
+  sumDistributionsWrap: document.getElementById('sum-distributions-wrap'),
+  sumReteachWrap: document.getElementById('sum-reteach-wrap'),
+  sumGroupsMeta: document.getElementById('sum-groups-meta'),
+  sumGroupsWrap: document.getElementById('sum-groups-wrap'),
+  sumHeatmapWrap: document.getElementById('sum-heatmap-wrap'),
 
   missingBanner: document.getElementById('missing-libs-banner'),
   missingList: document.getElementById('missing-libs-list'),
@@ -493,6 +517,7 @@ function switchTab(tab) {
   const isHide = tab === 'redact' || tab === 'hide';
   const isReview = tab === 'review';
   const isDownload = tab === 'feedback' || tab === 'download';
+  const isSummary = tab === 'summary';
 
   els.stepBtn1.classList.toggle('is-active', isHide);
   els.stepBtn1.setAttribute('aria-selected', String(isHide));
@@ -505,6 +530,15 @@ function switchTab(tab) {
   els.stepBtn3.classList.toggle('is-active', isDownload);
   els.stepBtn3.setAttribute('aria-selected', String(isDownload));
   els.panelDownload.classList.toggle('hidden', !isDownload);
+
+  if (els.stepBtn4 && els.panelSummary) {
+    els.stepBtn4.classList.toggle('is-active', isSummary);
+    els.stepBtn4.setAttribute('aria-selected', String(isSummary));
+    els.panelSummary.classList.toggle('hidden', !isSummary);
+  }
+  if (isSummary) {
+    updateSummaryControls();
+  }
 
   if (isDownload) {
     if (!state.isPresanitizedImport && !state.hasAutoCarryover && state.pdfBytes && Array.isArray(state.lastCsvRows) && state.lastCsvRows.length > 0) {
@@ -6614,6 +6648,9 @@ function bindEvents() {
   els.stepBtn1.addEventListener('click', () => switchTab('redact'));
   els.stepBtn2.addEventListener('click', () => switchTab('review'));
   els.stepBtn3.addEventListener('click', () => switchTab('feedback'));
+  if (els.stepBtn4) {
+    els.stepBtn4.addEventListener('click', () => switchTab('summary'));
+  }
 
   // Tab 1: Redact
   els.pdfInput.addEventListener('change', () => {
@@ -6936,6 +6973,759 @@ function bindEvents() {
   });
 }
 
+
+/* ========================================================================== */
+/* STEP 4: CLASS SUMMARY (STRICTLY ANONYMIZED API + LOCAL NAME RE-HYDRATION)  */
+/* ========================================================================== */
+
+const sumState = {
+  batches: [], // [{ id, batch_label, feedback, source_name, page_count, student_count }]
+  lastSummary: null,
+  isRunning: false,
+  nextId: 1,
+};
+
+function suggestBatchLabel(fileName, fallbackIdx = 1) {
+  const stem = String(fileName ?? '')
+    .replace(/\.json$/i, '')
+    .replace(/^feedback[_\-\s]*/i, '')
+    .replace(/[_\-\s]*feedback$/i, '')
+    .replace(/[_\-\s]*merged$/i, '')
+    .replace(/[_\-]+/g, ' ')
+    .trim();
+  if (!stem) return `Batch ${fallbackIdx}`;
+  return stem.replace(/\b\w/g, (ch) => ch.toUpperCase()).slice(0, 48);
+}
+
+function getFeedbackBatchCounts(fb) {
+  const pages = Array.isArray(fb?.pages) ? fb.pages : [];
+  const subs = new Set();
+  for (const p of pages) {
+    const sid = String(p?.submission_id ?? '').trim() || String(p?.page_id ?? '').trim().replace(/-P\d+$/i, '');
+    if (sid) subs.add(sid);
+  }
+  if (Array.isArray(fb?.submissions)) {
+    for (const s of fb.submissions) {
+      if (s?.submission_id) subs.add(String(s.submission_id).trim());
+    }
+  }
+  return { pageCount: pages.length, studentCount: subs.size };
+}
+
+function getLocalStudentNameMap() {
+  const nameMap = new Map();
+  // Read strictly from in-memory lookup CSV (never sent over network or exported)
+  if (fbState.lookupByPageId && fbState.lookupByPageId.size > 0) {
+    for (const row of fbState.lookupByPageId.values()) {
+      const sid = String(row?.submission_id ?? '').trim();
+      const name = String(row?.student_name ?? row?.name ?? '').trim();
+      if (sid && name && !nameMap.has(sid)) nameMap.set(sid, name);
+    }
+  }
+  if (Array.isArray(state.lastCsvRows)) {
+    for (const row of state.lastCsvRows) {
+      const sid = String(row?.submission_id ?? '').trim();
+      const name = String(row?.student_name ?? row?.name ?? '').trim();
+      if (sid && name && !nameMap.has(sid)) nameMap.set(sid, name);
+    }
+  }
+  return nameMap;
+}
+
+function displayStudentLabel(subId, nameMap) {
+  const sid = String(subId ?? '').trim();
+  if (els.sumShowNames?.checked && nameMap && nameMap.has(sid)) {
+    return { text: nameMap.get(sid), subId: sid, hasLocalName: true };
+  }
+  return { text: sid || 'Unknown', subId: sid, hasLocalName: false };
+}
+
+function updateSummaryControls() {
+  if (!els.sumGenerateBtn) return;
+  const hasCurrentFeedback = Boolean(rcState.lastMergedFeedback || rcState.feedbackData || fbState.feedbackData);
+  if (els.sumAddCurrentBtn) {
+    els.sumAddCurrentBtn.disabled = !hasCurrentFeedback || sumState.isRunning;
+  }
+  if (els.sumCurrentHint) {
+    els.sumCurrentHint.textContent = hasCurrentFeedback
+      ? 'Adds your latest Step 2/3 graded results in one click.'
+      : 'No graded results in memory yet — upload feedback.json files above.';
+  }
+  const hasNames = getLocalStudentNameMap().size > 0;
+  if (els.sumShowNames) {
+    els.sumShowNames.disabled = !hasNames;
+  }
+  els.sumGenerateBtn.disabled = sumState.batches.length === 0 || sumState.isRunning;
+  els.sumGenerateBtn.textContent = sumState.isRunning ? 'Generating…' : 'Generate Summary';
+  if (els.sumExportBtn) {
+    els.sumExportBtn.disabled = !sumState.lastSummary;
+  }
+}
+
+function renderSummaryBatchList() {
+  if (!els.sumBatchList) return;
+  els.sumBatchList.innerHTML = '';
+  for (const batch of sumState.batches) {
+    const row = document.createElement('div');
+    row.className = 'sum-batch-row';
+
+    const labelInput = document.createElement('input');
+    labelInput.type = 'text';
+    labelInput.value = batch.batch_label;
+    labelInput.maxLength = 60;
+    labelInput.placeholder = 'Batch / Class label';
+    labelInput.setAttribute('aria-label', `Batch label for ${batch.source_name}`);
+    labelInput.addEventListener('input', () => {
+      batch.batch_label = labelInput.value;
+    });
+
+    const meta = document.createElement('div');
+    meta.className = 'sum-batch-meta';
+    meta.textContent = `${batch.source_name} · ${batch.student_count} student${batch.student_count === 1 ? '' : 's'} · ${batch.page_count} page${batch.page_count === 1 ? '' : 's'}`;
+
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = 'btn btn-ghost btn-xs';
+    rmBtn.textContent = 'Remove';
+    rmBtn.addEventListener('click', () => {
+      sumState.batches = sumState.batches.filter((b) => b.id !== batch.id);
+      renderSummaryBatchList();
+      updateSummaryControls();
+    });
+
+    row.append(labelInput, meta, rmBtn);
+    els.sumBatchList.appendChild(row);
+  }
+}
+
+function stageSummaryBatch(feedbackObj, sourceName, explicitLabel = '') {
+  if (!feedbackObj || typeof feedbackObj !== 'object' || !Array.isArray(feedbackObj.pages)) {
+    throw new Error(`${sourceName}: JSON must contain a "pages" array.`);
+  }
+  const counts = getFeedbackBatchCounts(feedbackObj);
+  const idx = sumState.batches.length + 1;
+  sumState.batches.push({
+    id: sumState.nextId++,
+    batch_label: explicitLabel || suggestBatchLabel(sourceName, idx),
+    feedback: JSON.parse(JSON.stringify(feedbackObj)),
+    source_name: sourceName,
+    page_count: counts.pageCount,
+    student_count: counts.studentCount,
+  });
+}
+
+async function handleSumFilesSelected(fileList) {
+  if (!fileList || fileList.length === 0) return;
+  showInlineError(els.sumError, '');
+  const errs = [];
+  for (const file of Array.from(fileList)) {
+    try {
+      const parsed = JSON.parse(await file.text());
+      stageSummaryBatch(parsed, file.name);
+    } catch (err) {
+      errs.push(`${file.name}: ${err.message}`);
+    }
+  }
+  if (errs.length > 0) {
+    showInlineError(els.sumError, errs.join(' · '));
+  }
+  renderSummaryBatchList();
+  updateSummaryControls();
+}
+
+function addCurrentSessionToSummary() {
+  showInlineError(els.sumError, '');
+  const current = rcState.lastMergedFeedback || rcState.feedbackData || fbState.feedbackData;
+  if (!current) {
+    showInlineError(els.sumError, 'No graded results are loaded in Step 2 or Step 3 yet.');
+    return;
+  }
+  const sourceName = rcState.feedbackFileName || fbState.feedbackFileName || 'current_session_feedback.json';
+  const defaultLabel = sumState.batches.length === 0 ? 'Current Class' : `Period ${sumState.batches.length + 1}`;
+  try {
+    stageSummaryBatch(current, sourceName, defaultLabel);
+    renderSummaryBatchList();
+    updateSummaryControls();
+  } catch (err) {
+    showInlineError(els.sumError, err.message);
+  }
+}
+
+function propToColor(prop) {
+  // Colorblind-safe diverging-to-sequential ramp (terracotta -> warm amber -> teal -> deep green)
+  const p = Math.max(0, Math.min(1, Number(prop) || 0));
+  if (p >= 0.999) return { bg: '#0f766e', fg: '#ffffff' };
+  if (p >= 0.75) return { bg: '#2a9d8f', fg: '#ffffff' };
+  if (p >= 0.5) return { bg: '#e9c46a', fg: '#1e293b' };
+  if (p >= 0.25) return { bg: '#f4a261', fg: '#1e293b' };
+  return { bg: '#d66853', fg: '#ffffff' };
+}
+
+function fmtPct(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '—';
+  return `${Math.round(n * (n <= 1.001 && n >= 0 ? 100 : 1))}%`;
+}
+
+function fmtStat(val, digits = 2) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '—';
+  return Number(n.toFixed(digits)).toString();
+}
+
+function renderSummaryKpis(summary) {
+  if (!els.sumKpiStrip) return;
+  els.sumKpiStrip.innerHTML = '';
+  const overall = summary?.overall || summary?.stats || {};
+  const students = overall.student_count ?? overall.n_students ?? overall.n ?? 0;
+  const mean = overall.mean_pct !== undefined ? `${fmtStat(overall.mean_pct * (overall.mean_pct <= 1.001 ? 100 : 1), 1)}%` : fmtStat(overall.mean_score ?? overall.mean);
+  const median = overall.median_pct !== undefined ? `${fmtStat(overall.median_pct * (overall.median_pct <= 1.001 ? 100 : 1), 1)}%` : fmtStat(overall.median_score ?? overall.median);
+  const iqr = overall.iqr_pct !== undefined ? `${fmtStat(overall.iqr_pct * (overall.iqr_pct <= 1.001 ? 100 : 1), 1)} pts` : fmtStat(overall.iqr);
+  const sd = overall.sd_pct !== undefined ? `${fmtStat(overall.sd_pct * (overall.sd_pct <= 1.001 ? 100 : 1), 1)}%` : fmtStat(overall.sd_score ?? overall.sd ?? overall.std_dev);
+  const flagged = overall.flagged_count ?? overall.needs_review_count ?? 0;
+
+  const tiles = [
+    { label: 'Students', value: String(students), sub: `${Array.isArray(summary?.batches) ? summary.batches.length : sumState.batches.length} batch(es)` },
+    { label: 'Mean', value: mean, sub: overall.max_score ? `of ${fmtStat(overall.max_score, 1)} pts` : '' },
+    { label: 'Median', value: median, sub: overall.q1 !== undefined && overall.q3 !== undefined ? `Q1 ${fmtStat(overall.q1, 1)} · Q3 ${fmtStat(overall.q3, 1)}` : '' },
+    { label: 'IQR', value: iqr, sub: 'middle 50% spread' },
+    { label: 'SD', value: sd, sub: 'std. deviation' },
+    { label: 'Flagged', value: String(flagged), sub: flagged > 0 ? 'review needed' : 'all clear' },
+  ];
+  for (const t of tiles) {
+    const div = document.createElement('div');
+    div.className = 'sum-kpi-tile';
+    div.innerHTML = `<div class="sum-kpi-label"></div><div class="sum-kpi-value"></div><div class="sum-kpi-sub"></div>`;
+    div.children[0].textContent = t.label;
+    div.children[1].textContent = t.value;
+    div.children[2].textContent = t.sub;
+    els.sumKpiStrip.appendChild(div);
+  }
+}
+
+function renderSummaryBatchCompare(summary) {
+  if (!els.sumBatchCompareCard || !els.sumBatchComparePlot) return;
+  const batches = Array.isArray(summary?.batches) ? summary.batches : [];
+  if (batches.length < 2) {
+    els.sumBatchCompareCard.classList.add('hidden');
+    return;
+  }
+  els.sumBatchCompareCard.classList.remove('hidden');
+
+  const toPct = (v, maxS) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    if (maxS && maxS > 0 && n > 1.001) return Math.max(0, Math.min(100, (n / maxS) * 100));
+    return Math.max(0, Math.min(100, n <= 1.001 ? n * 100 : n));
+  };
+
+  const W = 720;
+  const leftPad = 148;
+  const rightPad = 76;
+  const plotW = W - leftPad - rightPad;
+  const rowH = 38;
+  const topPad = 24;
+  const H = topPad + batches.length * rowH + 30;
+  const xOf = (pct) => leftPad + (Math.max(0, Math.min(100, pct)) / 100) * plotW;
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('class', 'sum-batch-svg');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Batch comparison range and IQR dot plot');
+
+  for (const tick of [0, 25, 50, 75, 100]) {
+    const tx = xOf(tick);
+    const line = document.createElementNS(NS, 'line');
+    line.setAttribute('x1', tx); line.setAttribute('x2', tx);
+    line.setAttribute('y1', topPad - 8); line.setAttribute('y2', H - 24);
+    line.setAttribute('stroke', '#e2e8f0'); line.setAttribute('stroke-width', '1');
+    svg.appendChild(line);
+
+    const txt = document.createElementNS(NS, 'text');
+    txt.setAttribute('x', tx); txt.setAttribute('y', H - 8);
+    txt.setAttribute('text-anchor', 'middle');
+    txt.setAttribute('font-size', '11'); txt.setAttribute('fill', '#64748b');
+    txt.textContent = `${tick}%`;
+    svg.appendChild(txt);
+  }
+
+  batches.forEach((b, idx) => {
+    const cy = topPad + idx * rowH + rowH * 0.5;
+    const maxS = Number(b.max_score ?? summary?.overall?.max_score ?? 0) || null;
+    const minP = toPct(b.min_pct ?? b.min_score ?? b.min, maxS);
+    const q1P = toPct(b.q1_pct ?? b.q1 ?? minP, maxS);
+    const medP = toPct(b.median_pct ?? b.median_score ?? b.median, maxS);
+    const q3P = toPct(b.q3_pct ?? b.q3 ?? medP, maxS);
+    const maxP = toPct(b.max_pct ?? b.max_score_observed ?? b.max ?? q3P, maxS);
+    const meanP = toPct(b.mean_pct ?? b.mean_score ?? b.mean, maxS);
+    const nVal = b.student_count ?? b.n_students ?? b.n ?? '?';
+
+    const label = document.createElementNS(NS, 'text');
+    label.setAttribute('x', leftPad - 10); label.setAttribute('y', cy + 4);
+    label.setAttribute('text-anchor', 'end'); label.setAttribute('font-size', '12');
+    label.setAttribute('font-weight', '700'); label.setAttribute('fill', '#0f172a');
+    label.textContent = String(b.batch_label ?? `Batch ${idx + 1}`).slice(0, 20);
+    svg.appendChild(label);
+
+    const whisker = document.createElementNS(NS, 'line');
+    whisker.setAttribute('x1', xOf(minP)); whisker.setAttribute('x2', xOf(maxP));
+    whisker.setAttribute('y1', cy); whisker.setAttribute('y2', cy);
+    whisker.setAttribute('stroke', '#64748b'); whisker.setAttribute('stroke-width', '2');
+    svg.appendChild(whisker);
+
+    const box = document.createElementNS(NS, 'rect');
+    const bx = Math.min(xOf(q1P), xOf(q3P));
+    const bw = Math.max(4, Math.abs(xOf(q3P) - xOf(q1P)));
+    box.setAttribute('x', bx); box.setAttribute('y', cy - 9);
+    box.setAttribute('width', bw); box.setAttribute('height', 18);
+    box.setAttribute('rx', '4'); box.setAttribute('fill', '#2a9d8f'); box.setAttribute('fill-opacity', '0.35');
+    box.setAttribute('stroke', '#0f766e'); box.setAttribute('stroke-width', '1.5');
+    svg.appendChild(box);
+
+    const medTick = document.createElementNS(NS, 'line');
+    medTick.setAttribute('x1', xOf(medP)); medTick.setAttribute('x2', xOf(medP));
+    medTick.setAttribute('y1', cy - 11); medTick.setAttribute('y2', cy + 11);
+    medTick.setAttribute('stroke', '#0f172a'); medTick.setAttribute('stroke-width', '2.5');
+    svg.appendChild(medTick);
+
+    const meanDot = document.createElementNS(NS, 'circle');
+    meanDot.setAttribute('cx', xOf(meanP)); meanDot.setAttribute('cy', cy);
+    meanDot.setAttribute('r', '5'); meanDot.setAttribute('fill', '#d66853');
+    meanDot.setAttribute('stroke', '#ffffff'); meanDot.setAttribute('stroke-width', '1.5');
+    svg.appendChild(meanDot);
+
+    const nTxt = document.createElementNS(NS, 'text');
+    nTxt.setAttribute('x', W - rightPad + 10); nTxt.setAttribute('y', cy + 4);
+    nTxt.setAttribute('font-size', '11'); nTxt.setAttribute('fill', '#475569');
+    nTxt.textContent = `n=${nVal}`;
+    svg.appendChild(nTxt);
+  });
+
+  els.sumBatchComparePlot.innerHTML = '';
+  els.sumBatchComparePlot.appendChild(svg);
+}
+
+function renderSummaryDistributions(summary) {
+  if (!els.sumDistributionsWrap) return;
+  els.sumDistributionsWrap.innerHTML = '';
+  if (els.sumDistLegend) {
+    els.sumDistLegend.innerHTML = '';
+    const stops = [
+      ['0%', '#d66853'],
+      ['25%', '#f4a261'],
+      ['50%', '#e9c46a'],
+      ['75%', '#2a9d8f'],
+      ['100%', '#0f766e'],
+    ];
+    for (const [lbl, col] of stops) {
+      const span = document.createElement('span');
+      span.className = 'sum-legend-item';
+      const sw = document.createElement('span');
+      sw.className = 'sum-legend-swatch';
+      sw.style.background = col;
+      span.append(sw, document.createTextNode(lbl));
+      els.sumDistLegend.appendChild(span);
+    }
+  }
+
+  const items = Array.isArray(summary?.items || summary?.problems) ? (summary.items || summary.problems) : [];
+  if (items.length === 0) {
+    els.sumDistributionsWrap.textContent = 'No per-problem distribution data returned.';
+    return;
+  }
+
+  for (const item of items) {
+    const label = String(item.problem_label ?? item.label ?? item.problem ?? 'Problem');
+    const maxPts = Number(item.max_points ?? item.points_max ?? 1) || 1;
+    const dist = Array.isArray(item.distribution)
+      ? item.distribution
+      : (item.score_counts && typeof item.score_counts === 'object'
+          ? Object.entries(item.score_counts).map(([score, count]) => ({ score: Number(score), count: Number(count) }))
+          : []);
+    dist.sort((a, b) => Number(a.score) - Number(b.score));
+    const totalCount = dist.reduce((acc, d) => acc + (Number(d.count) || 0), 0) || 1;
+
+    const row = document.createElement('div');
+    row.className = 'sum-dist-row';
+
+    const pCell = document.createElement('div');
+    pCell.className = 'sum-dist-prob';
+    pCell.textContent = `Problem ${label}`;
+    const maxSub = document.createElement('small');
+    maxSub.textContent = `${fmtStat(maxPts, 2)} pts max`;
+    pCell.appendChild(maxSub);
+
+    const bar = document.createElement('div');
+    bar.className = 'sum-stacked-bar';
+    for (const d of dist) {
+      const cnt = Number(d.count) || 0;
+      if (cnt <= 0) continue;
+      const pct = (cnt / totalCount) * 100;
+      const prop = maxPts > 0 ? Number(d.score) / maxPts : 0;
+      const { bg, fg } = propToColor(prop);
+      const seg = document.createElement('div');
+      seg.className = 'sum-bar-seg';
+      seg.style.width = `${pct}%`;
+      seg.style.background = bg;
+      seg.style.color = fg;
+      seg.title = `${fmtStat(d.score, 2)}/${fmtStat(maxPts, 2)}: ${cnt} student${cnt === 1 ? '' : 's'} (${Math.round(pct)}%)`;
+      if (pct >= 11) seg.textContent = `${cnt}`;
+      bar.appendChild(seg);
+    }
+
+    const stats = document.createElement('div');
+    stats.className = 'sum-dist-stats';
+    const meanPct = item.mean_pct !== undefined ? fmtPct(item.mean_pct) : fmtPct((Number(item.mean_score ?? item.mean) || 0) / maxPts);
+    const statCells = [
+      ['Mean', fmtStat(item.mean_score ?? item.mean, 2)],
+      ['Med', fmtStat(item.median_score ?? item.median, 2)],
+      ['%', meanPct],
+      ['r_it', fmtStat(item.r_it ?? item.corrected_item_total_r, 2)],
+    ];
+    for (const [k, v] of statCells) {
+      const sp = document.createElement('span');
+      const sm = document.createElement('small');
+      sm.textContent = k;
+      sp.append(sm, document.createTextNode(v));
+      stats.appendChild(sp);
+    }
+
+    row.append(pCell, bar, stats);
+    els.sumDistributionsWrap.appendChild(row);
+  }
+}
+
+function renderSummaryReteach(summary) {
+  if (!els.sumReteachWrap) return;
+  els.sumReteachWrap.innerHTML = '';
+  const aiStatus = String(summary?.ai_status ?? '').toLowerCase();
+  const recs = Array.isArray(summary?.instructional_recommendations) ? summary.instructional_recommendations : [];
+
+  if (recs.length === 0) {
+    const note = document.createElement('p');
+    note.className = 'muted';
+    if (aiStatus === 'skipped') note.textContent = 'AI reteach suggestions were skipped for this run.';
+    else if (aiStatus === 'unavailable') note.textContent = 'AI reteach suggestions are currently unavailable — quantitative summaries are ready below.';
+    else note.textContent = 'No reteach recommendations returned.';
+    els.sumReteachWrap.appendChild(note);
+    return;
+  }
+
+  for (const rec of recs) {
+    const card = document.createElement('div');
+    card.className = 'sum-reteach-card';
+
+    const head = document.createElement('div');
+    head.className = 'sum-reteach-head';
+    const title = document.createElement('h4');
+    title.className = 'sum-reteach-title';
+    title.textContent = String(rec.topic ?? rec.title ?? 'Reteach Focus');
+    const prio = String(rec.priority ?? 'medium').toLowerCase();
+    const pill = document.createElement('span');
+    pill.className = `sum-priority-pill sum-priority-${prio === 'high' ? 'high' : prio === 'low' ? 'low' : 'medium'}`;
+    pill.textContent = prio;
+    head.append(title, pill);
+    card.appendChild(head);
+
+    const probs = Array.isArray(rec.problem_labels ?? rec.problems) ? (rec.problem_labels ?? rec.problems) : [];
+    if (probs.length > 0) {
+      const chips = document.createElement('div');
+      chips.className = 'sum-chip-row';
+      for (const p of probs) {
+        const ch = document.createElement('span');
+        ch.className = 'sum-chip';
+        ch.textContent = `P${String(p).replace(/^problem\s+/i, '')}`;
+        chips.appendChild(ch);
+      }
+      card.appendChild(chips);
+    }
+
+    if (rec.evidence_summary ?? rec.evidence) {
+      const ev = document.createElement('p');
+      ev.className = 'sum-reteach-text';
+      ev.textContent = String(rec.evidence_summary ?? rec.evidence);
+      card.appendChild(ev);
+    }
+
+    if (rec.recommended_action ?? rec.action) {
+      const act = document.createElement('div');
+      act.className = 'sum-reteach-action';
+      act.textContent = String(rec.recommended_action ?? rec.action);
+      card.appendChild(act);
+    }
+
+    els.sumReteachWrap.appendChild(card);
+  }
+}
+
+function renderSummaryGroups(summary, nameMap) {
+  if (!els.sumGroupsWrap) return;
+  els.sumGroupsWrap.innerHTML = '';
+  const groups = Array.isArray(summary?.student_groups ?? summary?.groups) ? (summary.student_groups ?? summary.groups) : [];
+  if (els.sumGroupsMeta) {
+    els.sumGroupsMeta.textContent = groups.length > 0
+      ? `${groups.length} group${groups.length === 1 ? '' : 's'} (min size ${els.sumMinGroupSize?.value || 3})`
+      : '';
+  }
+  if (groups.length === 0) {
+    const note = document.createElement('p');
+    note.className = 'muted';
+    note.textContent = 'No groups formed at the selected minimum group size.';
+    els.sumGroupsWrap.appendChild(note);
+    return;
+  }
+
+  for (const g of groups) {
+    const card = document.createElement('div');
+    card.className = 'sum-group-card';
+
+    const head = document.createElement('div');
+    head.className = 'sum-group-head';
+    const title = document.createElement('h4');
+    title.className = 'sum-group-title';
+    title.textContent = String(g.label ?? g.profile_label ?? g.group_id ?? 'Group');
+    const members = Array.isArray(g.members ?? g.submission_ids) ? (g.members ?? g.submission_ids) : [];
+    const nPill = document.createElement('span');
+    nPill.className = 'pill';
+    nPill.textContent = `n=${members.length}`;
+    head.append(title, nPill);
+    card.appendChild(head);
+
+    const chipRow = document.createElement('div');
+    chipRow.className = 'sum-chip-row';
+    const addChips = (arr, cls, prefix) => {
+      if (!Array.isArray(arr)) return;
+      for (const it of arr) {
+        const ch = document.createElement('span');
+        ch.className = `sum-chip ${cls}`;
+        ch.textContent = `${prefix}: P${String(it).replace(/^problem\s+/i, '')}`;
+        chipRow.appendChild(ch);
+      }
+    };
+    addChips(g.strong_items, 'sum-chip--strong', 'Strong');
+    addChips(g.developing_items, 'sum-chip--dev', 'Developing');
+    addChips(g.priority_items, 'sum-chip--priority', 'Priority');
+    if (chipRow.children.length > 0) card.appendChild(chipRow);
+
+    const mDiv = document.createElement('div');
+    mDiv.className = 'sum-group-members';
+    const spans = members.map((sid) => {
+      const disp = displayStudentLabel(sid, nameMap);
+      const sp = document.createElement('span');
+      sp.textContent = disp.text;
+      if (disp.hasLocalName) sp.title = disp.subId;
+      return sp;
+    });
+    spans.forEach((sp, i) => {
+      mDiv.appendChild(sp);
+      if (i < spans.length - 1) mDiv.appendChild(document.createTextNode(', '));
+    });
+    card.appendChild(mDiv);
+
+    els.sumGroupsWrap.appendChild(card);
+  }
+}
+
+function renderSummaryHeatmap(summary, nameMap) {
+  if (!els.sumHeatmapWrap) return;
+  els.sumHeatmapWrap.innerHTML = '';
+  const items = Array.isArray(summary?.items || summary?.problems) ? (summary.items || summary.problems) : [];
+  const students = Array.isArray(summary?.students) ? summary.students.slice() : [];
+  if (students.length === 0 || items.length === 0) {
+    els.sumHeatmapWrap.textContent = 'No student-by-item matrix data returned.';
+    return;
+  }
+
+  // Sort by group_id/cluster then total score descending
+  students.sort((a, b) => {
+    const ga = String(a.group_id ?? a.cluster_id ?? '');
+    const gb = String(b.group_id ?? b.cluster_id ?? '');
+    if (ga !== gb) return ga.localeCompare(gb);
+    return (Number(b.total_score ?? b.total_pct ?? 0) - Number(a.total_score ?? a.total_pct ?? 0));
+  });
+
+  const table = document.createElement('table');
+  table.className = 'sum-heatmap-table';
+  const thead = document.createElement('thead');
+  const hrow = document.createElement('tr');
+  const thName = document.createElement('th');
+  thName.className = 'sum-hm-name-col';
+  thName.textContent = 'Student';
+  hrow.appendChild(thName);
+  for (const it of items) {
+    const th = document.createElement('th');
+    th.textContent = `P${String(it.problem_label ?? it.label ?? it.problem ?? '').replace(/^problem\s+/i, '')}`;
+    hrow.appendChild(th);
+  }
+  const thTot = document.createElement('th');
+  thTot.textContent = 'Total';
+  hrow.appendChild(thTot);
+  thead.appendChild(hrow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  let prevGroup = null;
+  for (const st of students) {
+    const tr = document.createElement('tr');
+    const curGroup = String(st.group_id ?? st.cluster_id ?? '');
+    if (prevGroup !== null && curGroup !== prevGroup) tr.classList.add('sum-hm-group-sep');
+    prevGroup = curGroup;
+
+    const disp = displayStudentLabel(st.submission_id, nameMap);
+    const tdName = document.createElement('td');
+    tdName.className = 'sum-hm-name';
+    tdName.textContent = disp.text;
+    if (disp.hasLocalName) tdName.title = disp.subId;
+    tr.appendChild(tdName);
+
+    const scoreMap = st.item_scores || st.scores || {};
+    for (const it of items) {
+      const pKey = String(it.problem_label ?? it.label ?? it.problem ?? '');
+      const maxPts = Number(it.max_points ?? it.points_max ?? 1) || 1;
+      const rawVal = scoreMap[pKey] ?? scoreMap[pKey.replace(/^problem\s+/i, '')];
+      const td = document.createElement('td');
+      td.className = 'sum-hm-cell';
+      if (rawVal === undefined || rawVal === null || rawVal === '') {
+        td.style.background = '#f1f5f9';
+        td.style.color = '#94a3b8';
+        td.textContent = '—';
+      } else {
+        const val = typeof rawVal === 'object' ? Number(rawVal.earned ?? rawVal.points_earned ?? rawVal.score) : Number(rawVal);
+        const prop = maxPts > 0 ? val / maxPts : 0;
+        const { bg, fg } = propToColor(prop);
+        td.style.background = bg;
+        td.style.color = fg;
+        td.textContent = fmtStat(val, 2);
+        td.title = `${disp.text} · P${pKey}: ${fmtStat(val, 2)} / ${fmtStat(maxPts, 2)} (${Math.round(Math.max(0, Math.min(1, prop)) * 100)}%)`;
+      }
+      tr.appendChild(td);
+    }
+
+    const tdTot = document.createElement('td');
+    tdTot.className = 'sum-hm-total';
+    const ts = st.total_score;
+    const ms = st.max_score;
+    tdTot.textContent = ts !== undefined && ts !== null ? (ms ? `${fmtStat(ts, 2)}/${fmtStat(ms, 2)}` : fmtStat(ts, 2)) : '—';
+    tr.appendChild(tdTot);
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  els.sumHeatmapWrap.appendChild(table);
+}
+
+function renderClassSummary(summary) {
+  if (!els.sumResults) return;
+  const nameMap = getLocalStudentNameMap();
+  renderSummaryKpis(summary);
+  renderSummaryBatchCompare(summary);
+  renderSummaryDistributions(summary);
+  renderSummaryReteach(summary);
+  renderSummaryGroups(summary, nameMap);
+  renderSummaryHeatmap(summary, nameMap);
+  els.sumResults.classList.remove('hidden');
+  updateSummaryControls();
+}
+
+async function generateClassSummary() {
+  if (sumState.isRunning || sumState.batches.length === 0) return;
+  showInlineError(els.sumError, '');
+  const { baseUrl } = getApiConfig();
+  if (!baseUrl) {
+    showInlineError(els.sumError, 'Enter your API Base URL in Advanced → API Settings first.');
+    return;
+  }
+
+  sumState.isRunning = true;
+  if (els.sumStatus) {
+    els.sumStatus.textContent = `Summarizing ${sumState.batches.length} batch${sumState.batches.length === 1 ? '' : 'es'}…`;
+    els.sumStatus.classList.remove('hidden');
+  }
+  updateSummaryControls();
+
+  const payload = {
+    batches: sumState.batches.map((b, i) => ({
+      batch_label: String(b.batch_label ?? '').trim() || `Batch ${i + 1}`,
+      feedback: b.feedback,
+    })),
+    min_group_size: Math.max(2, Number(els.sumMinGroupSize?.value) || 3),
+    include_ai_recommendations: Boolean(els.sumIncludeAi?.checked),
+  };
+
+  try {
+    const resp = await fetch(`${baseUrl}/summarize`, {
+      method: 'POST',
+      headers: buildApiHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      const bodyText = await resp.text().catch(() => '');
+      throw new Error(formatApiError(new Error(`HTTP ${resp.status}`), resp.status, bodyText));
+    }
+    const data = await resp.json();
+    sumState.lastSummary = data;
+    renderClassSummary(data);
+    if (els.sumStatus) {
+      els.sumStatus.textContent = 'Class summary ready (student names stayed local in your browser).';
+    }
+  } catch (err) {
+    const msg = err?.message || 'Could not reach the summary API. Check Advanced → API Settings and try again.';
+    showInlineError(els.sumError, msg);
+    if (els.sumStatus) els.sumStatus.classList.add('hidden');
+  } finally {
+    sumState.isRunning = false;
+    updateSummaryControls();
+  }
+}
+
+function exportSummaryJson() {
+  if (!sumState.lastSummary) return;
+  const blob = new Blob([JSON.stringify(sumState.lastSummary, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  triggerDownload(url, 'class_summary_anonymized.json');
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function bindSummaryEvents() {
+  if (!els.sumFilesInput) return;
+  els.sumFilesInput.addEventListener('change', () => {
+    handleSumFilesSelected(els.sumFilesInput.files);
+    els.sumFilesInput.value = '';
+  });
+  if (els.sumDropzone) {
+    els.sumDropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      els.sumDropzone.classList.add('is-dragover');
+    });
+    els.sumDropzone.addEventListener('dragleave', () => {
+      els.sumDropzone.classList.remove('is-dragover');
+    });
+    els.sumDropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      els.sumDropzone.classList.remove('is-dragover');
+      if (e.dataTransfer?.files?.length) {
+        handleSumFilesSelected(e.dataTransfer.files);
+      }
+    });
+  }
+  if (els.sumAddCurrentBtn) {
+    els.sumAddCurrentBtn.addEventListener('click', addCurrentSessionToSummary);
+  }
+  if (els.sumGenerateBtn) {
+    els.sumGenerateBtn.addEventListener('click', generateClassSummary);
+  }
+  if (els.sumExportBtn) {
+    els.sumExportBtn.addEventListener('click', exportSummaryJson);
+  }
+  if (els.sumShowNames) {
+    els.sumShowNames.addEventListener('change', () => {
+      if (sumState.lastSummary) renderClassSummary(sumState.lastSummary);
+    });
+  }
+}
+
+bindSummaryEvents();
 initApiSettings();
 loadReviewStateFromStorage();
 if (window.TallyCompanion && els.tallyMount) {
