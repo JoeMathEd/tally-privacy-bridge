@@ -4348,6 +4348,7 @@ async function runLiveOcr(opts = {}) {
 
   const total = liveState.sanitizedPages.length;
   const totalBatches = Math.max(1, Math.ceil(total / OCR_BATCH_SIZE));
+  const batchSuffix = (batchNum) => (totalBatches > 1 ? ` • Batch ${batchNum}/${totalBatches}` : '');
   const orderedResults = new Array(total);
   let preCompleted = 0;
 
@@ -4390,8 +4391,8 @@ async function runLiveOcr(opts = {}) {
     completed,
     total,
     preCompleted > 0
-      ? `Resuming at page ${completed + 1} of ${total} • Batch 1/${totalBatches}`
-      : `Page 0 of ${total} • Batch 1/${totalBatches} (${workerCount} at a time)…`,
+      ? `Resuming at page ${completed + 1} of ${total}${batchSuffix(1)}`
+      : `Page 0 of ${total}${batchSuffix(1)} (${workerCount} at a time)…`,
   );
   tallySet('focused', `Reading ${total - completed} remaining page${total - completed === 1 ? '' : 's'} in batches of ${OCR_BATCH_SIZE}…`);
 
@@ -4423,7 +4424,7 @@ async function runLiveOcr(opts = {}) {
           setOcrProgress(
             completed,
             total,
-            `Page ${completed} of ${total} • Batch ${currentBatchNum}/${totalBatches} (${inFlight} active)…`,
+            `Page ${completed} of ${total}${batchSuffix(currentBatchNum)} (${inFlight} active)…`,
           );
 
           const form = new FormData();
@@ -4487,7 +4488,7 @@ async function runLiveOcr(opts = {}) {
             (Number.isFinite(conf) && conf < 0.75);
           if (flagged) reviewFlagCount += 1;
 
-          const labelText = `Page ${completed} of ${total} • Batch ${currentBatchNum}/${totalBatches}`;
+          const labelText = `Page ${completed} of ${total}${batchSuffix(currentBatchNum)}`;
           setOcrProgress(completed, total, labelText);
           if (completed % 5 === 0) {
             saveOcrCheckpoint(total, orderedResults);
@@ -4523,7 +4524,7 @@ async function runLiveOcr(opts = {}) {
 
     liveState.ocrPages = orderedResults.filter(Boolean);
     await clearOcrCheckpoint();
-    setOcrProgress(total, total, `Finished reading ${total} page${total === 1 ? '' : 's'} • ${totalBatches} batch${totalBatches === 1 ? '' : 'es'}.`);
+    setOcrProgress(total, total, `Finished reading ${total} page${total === 1 ? '' : 's'}${totalBatches > 1 ? ` • ${totalBatches} batches` : ''}.`);
     els.ocrGoStep2Btn.classList.remove('hidden');
 
     const hasRubricLoaded = Boolean(liveState.rubric && Array.isArray(liveState.rubric.problems) && liveState.rubric.problems.length > 0);
