@@ -509,7 +509,21 @@ function switchTab(tab) {
     } else {
       updateStep3InputsVisibility();
     }
-    if (rcState.feedbackData && rcState.feedbackData !== fbState.feedbackData) {
+    const baseFeedback = rcState.feedbackData || fbState.feedbackData;
+    const hasClusterWork =
+      rcState.problemsMap.size > 0 ||
+      Object.keys(rcState.clusterEdits || {}).length > 0 ||
+      Object.keys(rcState.studentOverrides || {}).length > 0;
+    if (baseFeedback && hasClusterWork) {
+      try {
+        if (!rcState.feedbackData) rcState.feedbackData = baseFeedback;
+        const { merged } = buildMergedFeedbackJson();
+        rcState.lastMergedFeedback = merged;
+        applyFeedbackDataToStep3(merged, rcState.feedbackFileName || 'feedback_merged.json', { fromStep2: true });
+      } catch (err) {
+        showInlineError(els.fbError, `Could not merge cluster grades for Step 3: ${err.message}`);
+      }
+    } else if (rcState.feedbackData && rcState.feedbackData !== fbState.feedbackData) {
       try {
         applyFeedbackDataToStep3(rcState.feedbackData, rcState.feedbackFileName || 'feedback_step2.json', { fromStep2: true });
       } catch (err) {
@@ -1889,9 +1903,15 @@ function normalizeAnnotation(raw) {
   const status = String(raw.status ?? raw.kind ?? raw.type ?? 'note').toLowerCase().trim();
   const errorType = String(raw.error_type ?? '').toLowerCase().trim();
   const badgeLabel = String(raw.badge_label ?? '').trim();
-  const noteText = String(raw.feedback ?? raw.note ?? raw.message ?? raw.comment ?? '').trim();
-  const ptsEarned = raw.points_earned ?? raw.earned_points ?? raw.score ?? null;
-  const ptsMax = raw.max_points ?? raw.points_possible ?? null;
+  const noteText = String(raw.feedback_text ?? raw.feedback ?? raw.note_text ?? raw.note ?? raw.message ?? raw.comment ?? '').trim();
+  const ptsEarnedRaw = raw.points_earned ?? raw.earned_points ?? raw.score ?? null;
+  const ptsEarned = ptsEarnedRaw !== null && ptsEarnedRaw !== '' && Number.isFinite(Number(ptsEarnedRaw)) ? Number(ptsEarnedRaw) : null;
+  let ptsMaxRaw = raw.points_max ?? raw.max_points ?? raw.points_possible ?? raw.pts_max ?? null;
+  if ((ptsMaxRaw === null || ptsMaxRaw === '') && (raw.problem_label ?? raw.problem)) {
+    const inferred = typeof inferMaxPointsForProblem === 'function' ? inferMaxPointsForProblem(String(raw.problem_label ?? raw.problem)) : null;
+    if (inferred !== null && Number.isFinite(inferred) && inferred > 0) ptsMaxRaw = inferred;
+  }
+  const ptsMax = ptsMaxRaw !== null && ptsMaxRaw !== '' && Number.isFinite(Number(ptsMaxRaw)) ? Number(ptsMaxRaw) : null;
 
   return {
     u1,
@@ -1909,7 +1929,8 @@ function normalizeAnnotation(raw) {
 
 function getAnnotationStyle(ann) {
   const unitErrors = ['missing_unit', 'unit_error'];
-  let label = 'NOTE';
+  let iconType = 'note';
+  let label = '';
   let stroke = '#475569';
   let fill = 'rgba(71, 85, 105, 0.08)';
   let pdfStroke = [0.28, 0.33, 0.41];
@@ -1917,14 +1938,29 @@ function getAnnotationStyle(ann) {
   let pdfOpacity = 0.08;
   let isPrompt = false;
 
-  if (ann.status === 'correct') {
-    label = 'CAS OK';
+  const hasPts = ann.ptsEarned !== null && ann.ptsMax !== null;
+  const ptsNum = Number(ann.ptsEarned);
+  const maxNum = Number(ann.ptsMax);
+  const isPartialScore = hasPts && Number.isFinite(ptsNum) && Number.isFinite(maxNum) && ptsNum > 0 && ptsNum < maxNum;
+
+  if (ann.status === 'correct' && !isPartialScore) {
+    iconType = 'check';
+    label = '';
     stroke = '#15803d';
     fill = 'rgba(21, 128, 61, 0.12)';
     pdfStroke = [0.08, 0.5, 0.24];
     pdfFill = [0.08, 0.5, 0.24];
     pdfOpacity = 0.11;
+  } else if (ann.status === 'partial' || isPartialScore) {
+    iconType = 'partial';
+    label = '';
+    stroke = '#b45309';
+    fill = 'rgba(217, 119, 6, 0.14)';
+    pdfStroke = [0.71, 0.33, 0.04];
+    pdfFill = [0.85, 0.47, 0.02];
+    pdfOpacity = 0.13;
   } else if (ann.status === 'ecf') {
+    iconType = 'partial';
     label = 'ECF';
     stroke = '#0f766e';
     fill = 'rgba(15, 118, 110, 0.12)';
@@ -1932,6 +1968,7 @@ function getAnnotationStyle(ann) {
     pdfFill = [0.06, 0.46, 0.43];
     pdfOpacity = 0.11;
   } else if (ann.status === 'error' && unitErrors.includes(ann.errorType)) {
+    iconType = 'partial';
     label = 'UNIT';
     stroke = '#b45309';
     fill = 'rgba(217, 119, 6, 0.16)';
@@ -1939,21 +1976,24 @@ function getAnnotationStyle(ann) {
     pdfFill = [0.85, 0.47, 0.02];
     pdfOpacity = 0.15;
   } else if (ann.status === 'error') {
-    label = 'ERROR';
+    iconType = 'cross';
+    label = '';
     stroke = '#b91c1c';
     fill = 'rgba(185, 28, 28, 0.14)';
     pdfStroke = [0.73, 0.11, 0.11];
     pdfFill = [0.73, 0.11, 0.11];
     pdfOpacity = 0.13;
   } else if (ann.status === 'unverified') {
-    label = 'UNVER';
+    iconType = 'review';
+    label = '?';
     stroke = '#c2410c';
     fill = 'rgba(234, 88, 12, 0.14)';
     pdfStroke = [0.76, 0.25, 0.05];
     pdfFill = [0.92, 0.35, 0.05];
     pdfOpacity = 0.13;
   } else if (ann.status === 'prompt') {
-    label = 'PROMPT';
+    iconType = 'prompt';
+    label = '';
     stroke = '#64748b';
     fill = 'rgba(100, 116, 139, 0.07)';
     pdfStroke = [0.39, 0.45, 0.55];
@@ -1962,21 +2002,14 @@ function getAnnotationStyle(ann) {
     isPrompt = true;
   }
 
-  if (ann.badgeLabel) {
-    const keepUnit = ann.errorType === 'missing_unit' && ann.badgeLabel.toUpperCase() === 'ERROR';
-    if (!keepUnit) {
-      label = ann.badgeLabel;
-    }
-  }
-
   let badgeText = label;
-  if (ann.ptsEarned !== null && ann.ptsMax !== null) {
-    badgeText = `${label} ${formatScoreNum(ann.ptsEarned)}/${formatScoreNum(ann.ptsMax)}`;
+  if (hasPts) {
+    const scoreStr = `${formatScoreNum(ann.ptsEarned)}/${formatScoreNum(ann.ptsMax)}`;
+    badgeText = label ? `${label} ${scoreStr}` : scoreStr;
   }
 
-  return { label, badgeText, stroke, fill, pdfStroke, pdfFill, pdfOpacity, isPrompt };
+  return { iconType, label, badgeText, stroke, fill, pdfStroke, pdfFill, pdfOpacity, isPrompt };
 }
-
 function formatScoreNum(val) {
   const num = Number(val);
   if (!Number.isFinite(num)) return '';
@@ -2210,7 +2243,11 @@ async function renderFbPreviewPage() {
   els.fbPageIndicator.textContent = `Student ${safeChunkIdx + 1} of ${chunks.length}`;
   els.fbPrevPageBtn.disabled = safeChunkIdx <= 0;
   els.fbNextPageBtn.disabled = safeChunkIdx >= chunks.length - 1;
-  els.fbPreviewMeta.textContent = `${chunk.id} · ${chunk.pages.length} page${chunk.pages.length === 1 ? '' : 's'} · ${totalAnn} annotation${totalAnn === 1 ? '' : 's'}`;
+  const chunkSub = fbState.submissionsById.get(chunk.id) || chunk.pages.find((p) => p.submissionData)?.submissionData || null;
+  const chunkScoreStr = chunkSub && chunkSub.total_score !== undefined && chunkSub.total_score !== null
+    ? ` · Total: ${formatScoreNum(chunkSub.total_score)}${chunkSub.max_score !== undefined && chunkSub.max_score !== null ? `/${formatScoreNum(chunkSub.max_score)}` : ''}`
+    : '';
+  els.fbPreviewMeta.textContent = `${chunk.id}${chunkScoreStr} · ${chunk.pages.length} page${chunk.pages.length === 1 ? '' : 's'} · ${totalAnn} annotation${totalAnn === 1 ? '' : 's'}`;
 
   const toCssRgba = (rgbArr, alpha = 1) => {
     const r = Math.round((rgbArr?.[0] ?? 0) * 255);
@@ -2268,25 +2305,79 @@ async function renderFbPreviewPage() {
       await page.render({ canvasContext: ctx, viewport }).promise;
       if (token !== fbState.renderToken) return;
 
-      // Helper: draw pill label directly on canvas (mirrors exportAnnotatedPdf drawVisualPill)
-      const drawCanvasPill = (u, v, text, bgRgb, fgRgb, fontSize) => {
+      // Helper: draw crisp vector micro icon + optional compact score pill on canvas
+      const drawCanvasMicroIcon = (iconType, cx, cy, sz, fgCss) => {
+        ctx.save();
+        ctx.strokeStyle = fgCss;
+        ctx.fillStyle = fgCss;
+        ctx.lineWidth = Math.max(1.5, sz * 0.22);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const r = sz * 0.4;
+        if (iconType === 'check') {
+          ctx.beginPath();
+          ctx.moveTo(cx - r * 0.85, cy + r * 0.05);
+          ctx.lineTo(cx - r * 0.2, cy + r * 0.72);
+          ctx.lineTo(cx + r * 0.9, cy - r * 0.65);
+          ctx.stroke();
+        } else if (iconType === 'cross') {
+          ctx.beginPath();
+          ctx.moveTo(cx - r * 0.68, cy - r * 0.68);
+          ctx.lineTo(cx + r * 0.68, cy + r * 0.68);
+          ctx.moveTo(cx + r * 0.68, cy - r * 0.68);
+          ctx.lineTo(cx - r * 0.68, cy + r * 0.68);
+          ctx.stroke();
+        } else if (iconType === 'partial') {
+          ctx.beginPath();
+          ctx.moveTo(cx - r * 0.75, cy);
+          ctx.lineTo(cx + r * 0.75, cy);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * 0.92, 0, Math.PI * 2);
+          ctx.lineWidth = Math.max(1.2, sz * 0.14);
+          ctx.stroke();
+        } else if (iconType === 'review') {
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * 0.88, 0, Math.PI * 2);
+          ctx.lineWidth = Math.max(1.2, sz * 0.14);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(cx, cy + r * 0.45, Math.max(1, r * 0.18), 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(cx, cy, Math.max(1.5, r * 0.42), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      };
+
+      const drawCanvasPill = (u, v, text, bgRgb, fgRgb, fontSize, iconType = 'note') => {
         const safeText = String(text ?? '').trim();
-        if (!safeText) return;
         ctx.save();
         ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-        const padX = Math.max(3, fontSize * 0.45);
+        const padX = Math.max(4, fontSize * 0.42);
         const padY = Math.max(2, fontSize * 0.3);
-        const tw = ctx.measureText(safeText).width;
-        const pw = tw + padX * 2;
+        const hasIcon = iconType && iconType !== 'prompt';
+        const iconSize = hasIcon ? fontSize * 1.0 : 0;
+        const gap = hasIcon && safeText ? Math.max(3, fontSize * 0.3) : 0;
+        const tw = safeText ? ctx.measureText(safeText).width : 0;
+        const pw = Math.max(iconSize + padX * 2, padX + iconSize + gap + tw + padX);
         const ph = fontSize + padY * 2;
         const px = Math.max(2, Math.min(W - pw - 2, u * W));
         const py = Math.max(2, Math.min(H - ph - 2, v * H));
 
         ctx.fillStyle = toCssRgba(bgRgb, 0.94);
         ctx.fillRect(px, py, pw, ph);
-        ctx.fillStyle = toCssRgba(fgRgb, 1);
-        ctx.textBaseline = 'top';
-        ctx.fillText(safeText, px + padX, py + padY);
+        const fgCss = toCssRgba(fgRgb, 1);
+        if (hasIcon) {
+          drawCanvasMicroIcon(iconType, px + padX + iconSize * 0.5, py + ph * 0.5, iconSize, fgCss);
+        }
+        if (safeText) {
+          ctx.fillStyle = fgCss;
+          ctx.textBaseline = 'top';
+          ctx.fillText(safeText, px + padX + iconSize + gap, py + padY);
+        }
         ctx.restore();
       };
 
@@ -2343,12 +2434,12 @@ async function renderFbPreviewPage() {
         ctx.strokeRect(x1, y1, rw, rh);
         ctx.restore();
 
-        if (fbState.showBadges && style.badgeText) {
+        if (fbState.showBadges && (style.iconType !== 'prompt' || style.badgeText)) {
           const pillV = ann.v1 > 0.03 ? ann.v1 - (badgeSize + 6) / H : ann.v2 + 0.005;
-          drawCanvasPill(ann.u1, pillV, style.badgeText, style.pdfStroke, [1, 1, 1], badgeSize);
+          drawCanvasPill(ann.u1, pillV, style.badgeText, style.pdfStroke, [1, 1, 1], badgeSize, style.iconType);
         }
 
-        if (fbState.showNotes && ann.noteText && (ann.status === 'error' || ann.status === 'note' || ann.status === 'unverified' || ann.status === 'ecf')) {
+        if (fbState.showNotes && ann.noteText) {
           const rawNote = String(ann.noteText).trim();
           const clipped = rawNote.length > 64 ? `${rawNote.slice(0, 61)}...` : rawNote;
           if (clipped) {
@@ -2628,12 +2719,74 @@ async function exportAnnotatedPdf() {
           borderOpacity: 0.85,
         });
 
-        if (fbState.showBadges) {
+        if (fbState.showBadges && (style.iconType !== 'prompt' || style.badgeText)) {
           const pillV = ann.v1 > 0.03 ? ann.v1 - (badgeSize + 4) / dispH : ann.v2 + 0.004;
-          drawVisualPill(ann.u1, pillV, style.badgeText, style.pdfStroke, [1, 1, 1], badgeSize);
+          const safeText = toWinAnsiSafe(style.badgeText || '');
+          const hasIcon = style.iconType && style.iconType !== 'prompt';
+          const padX = 3.5;
+          const padY = 2.5;
+          const iconBox = hasIcon ? badgeSize * 0.95 : 0;
+          const gap = hasIcon && safeText ? 2.5 : 0;
+          const textW = safeText ? fontBold.widthOfTextAtSize(safeText, badgeSize) : 0;
+          const pillW = Math.max(iconBox + padX * 2, padX + iconBox + gap + textW + padX);
+          const pillH = badgeSize + padY * 2;
+          const cU = Math.max(0.01, Math.min(1 - pillW / dispW - 0.01, ann.u1));
+          const cV = Math.max(0.01, Math.min(1 - pillH / dispH - 0.01, pillV));
+          const pRect = visualRectToPdfRect(cU, cV, cU + pillW / dispW, cV + pillH / dispH, W, H, rot);
+
+          page.drawRectangle({
+            x: pRect.x,
+            y: pRect.y,
+            width: pRect.width,
+            height: pRect.height,
+            color: rgb(style.pdfStroke[0], style.pdfStroke[1], style.pdfStroke[2]),
+            opacity: 0.95,
+          });
+
+          if (hasIcon) {
+            const icU = cU + (padX + iconBox * 0.5) / dispW;
+            const icV = cV + (pillH * 0.5) / dispH;
+            const rU = (iconBox * 0.34) / dispW;
+            const rV = (iconBox * 0.34) / dispH;
+            const pt = (u, v) => visualPointToPdfPoint(u, v, W, H, rot);
+            const white = rgb(1, 1, 1);
+            const thick = Math.max(1.0, badgeSize * 0.16);
+            if (style.iconType === 'check') {
+              page.drawLine({ start: pt(icU - rU * 0.9, icV + rV * 0.05), end: pt(icU - rU * 0.2, icV + rV * 0.72), thickness: thick, color: white });
+              page.drawLine({ start: pt(icU - rU * 0.2, icV + rV * 0.72), end: pt(icU + rU * 0.9, icV - rV * 0.65), thickness: thick, color: white });
+            } else if (style.iconType === 'cross') {
+              page.drawLine({ start: pt(icU - rU * 0.7, icV - rV * 0.7), end: pt(icU + rU * 0.7, icV + rV * 0.7), thickness: thick, color: white });
+              page.drawLine({ start: pt(icU + rU * 0.7, icV - rV * 0.7), end: pt(icU - rU * 0.7, icV + rV * 0.7), thickness: thick, color: white });
+            } else if (style.iconType === 'partial') {
+              page.drawLine({ start: pt(icU - rU * 0.75, icV), end: pt(icU + rU * 0.75, icV), thickness: thick, color: white });
+              const cPt = pt(icU, icV);
+              page.drawCircle({ x: cPt.x, y: cPt.y, size: iconBox * 0.42, borderColor: white, borderWidth: Math.max(0.8, badgeSize * 0.11) });
+            } else {
+              const cPt = pt(icU, icV);
+              page.drawCircle({ x: cPt.x, y: cPt.y, size: Math.max(1.5, iconBox * 0.24), color: white });
+            }
+          }
+
+          if (safeText) {
+            const tPt = visualPointToPdfPoint(
+              cU + (padX + iconBox + gap) / dispW,
+              cV + (pillH - padY) / dispH,
+              W,
+              H,
+              rot,
+            );
+            page.drawText(safeText, {
+              x: tPt.x,
+              y: tPt.y,
+              size: badgeSize,
+              font: fontBold,
+              color: rgb(1, 1, 1),
+              rotate: textRotate,
+            });
+          }
         }
 
-        if (fbState.showNotes && ann.noteText && (ann.status === 'error' || ann.status === 'note' || ann.status === 'unverified' || ann.status === 'ecf')) {
+        if (fbState.showNotes && ann.noteText) {
           const safeNote = toWinAnsiSafe(ann.noteText);
           const clipped = safeNote.length > 64 ? `${safeNote.slice(0, 61)}...` : safeNote;
           if (clipped) {
@@ -2914,10 +3067,18 @@ function getStudentOverrideKey(problemKey, submissionId) {
 
 function updateRcButtons() {
   const hasClusters = rcState.problemsMap.size > 0;
-  const hasBoth = hasClusters && Boolean(rcState.feedbackData);
-  els.rcExportStateBtn.disabled = !hasClusters && Object.keys(rcState.clusterEdits).length === 0;
-  els.rcDownloadFbBtn.disabled = !hasBoth;
-  els.rcSendToFbBtn.disabled = !hasBoth;
+  const editCount = Object.keys(rcState.clusterEdits || {}).length;
+  const ovCount = Object.keys(rcState.studentOverrides || {}).length;
+  const hasAnyEdits = editCount > 0 || ovCount > 0;
+  const hasFeedback = Boolean(rcState.feedbackData || fbState.feedbackData);
+  const canSave = hasFeedback && (hasClusters || hasAnyEdits);
+  els.rcExportStateBtn.disabled = !hasClusters && !hasAnyEdits;
+  els.rcDownloadFbBtn.disabled = !canSave;
+  els.rcSendToFbBtn.disabled = !canSave;
+  if (hasAnyEdits && els.rcApplyStatus && els.rcApplyStatusText && els.rcApplyStatus.classList.contains('hidden')) {
+    els.rcApplyStatusText.textContent = `Saved locally: ${editCount} group grade${editCount === 1 ? '' : 's'}, ${ovCount} student override${ovCount === 1 ? '' : 's'}.`;
+    els.rcApplyStatus.classList.remove('hidden');
+  }
 }
 
 function getClusterProgressStats() {
@@ -3318,16 +3479,25 @@ function renderRcClusters() {
 }
 
 function buildMergedFeedbackJson() {
-  if (!rcState.feedbackData) {
-    throw new Error('Load feedback.json first.');
+  const sourceFeedback = rcState.feedbackData || fbState.feedbackData;
+  if (!sourceFeedback) {
+    throw new Error('Load feedback.json first (or click Grade All Pages → in Step 2).');
   }
-  const copy = JSON.parse(JSON.stringify(rcState.feedbackData));
+  const copy = JSON.parse(JSON.stringify(sourceFeedback));
   const pages = Array.isArray(copy.pages) ? copy.pages : [];
   let updatedAnnotations = 0;
 
-  // Build map of submission_id -> page indices if pages carry submission_id
+  const derivePageSubId = (page) => {
+    const direct = String(page?.submission_id ?? '').trim();
+    if (direct) return direct;
+    const pid = String(page?.page_id ?? page?.page_id_detected ?? '').trim();
+    if (pid) return pid.replace(/-P\d+$/i, '');
+    return '';
+  };
+
   for (const [, prob] of rcState.problemsMap.entries()) {
     const targetProb = normalizeProblemLabelKey(prob.key).toLowerCase();
+    const inferredMax = inferMaxPointsForProblem(prob.key);
 
     for (const assignment of prob.assignments) {
       const subId = String(assignment?.submission_id ?? '').trim();
@@ -3344,9 +3514,38 @@ function buildMergedFeedbackJson() {
       const note = (sOv.note || cEdit.feedback || draftFb || '').trim();
       if (pts === null && !note) continue;
 
-      // Apply to matching REVIEW/unverified annotation on that submission + problem_label
+      const applyToAnn = (ann) => {
+        if (pts !== null) {
+          ann.points_earned = pts;
+          const maxVal = Number(ann.points_max ?? ann.max_points ?? ann.points_possible ?? inferredMax);
+          if (Number.isFinite(maxVal) && maxVal > 0) {
+            ann.points_max = maxVal;
+            ann.max_points = maxVal;
+            ann.points_possible = maxVal;
+            if (pts >= maxVal) ann.status = 'correct';
+            else if (pts > 0) ann.status = 'partial';
+            else ann.status = 'error';
+          } else if (pts > 0) {
+            ann.status = 'correct';
+          } else {
+            ann.status = 'error';
+          }
+        } else if (String(ann.status ?? '').toLowerCase() === 'unverified') {
+          ann.status = 'note';
+        }
+        if (note) {
+          ann.feedback_text = note;
+          ann.feedback = note;
+          ann.note_text = note;
+        }
+        ann.badge_label = '';
+        updatedAnnotations += 1;
+      };
+
+      let matchedCount = 0;
+      const fallbackCandidates = [];
       for (const page of pages) {
-        const pageSubId = String(page?.submission_id ?? '').trim();
+        const pageSubId = derivePageSubId(page);
         if (pageSubId && pageSubId !== subId) continue;
 
         const anns = Array.isArray(page?.annotations) ? page.annotations : [];
@@ -3356,55 +3555,84 @@ function buildMergedFeedbackJson() {
           if (annProb && annProb !== targetProb) continue;
 
           const status = String(ann.status ?? '').toLowerCase();
+          if (status === 'prompt') continue;
           const badge = String(ann.badge_label ?? '').toUpperCase();
           if (status === 'unverified' || badge === 'REVIEW' || badge === 'TEACHER') {
-            if (pts !== null) ann.points_earned = pts;
-            if (note) {
-              ann.feedback_text = note;
-              ann.feedback = note;
-            }
-            ann.status = 'correct';
-            ann.badge_label = 'TEACHER';
-            updatedAnnotations += 1;
+            applyToAnn(ann);
+            matchedCount += 1;
+          } else {
+            fallbackCandidates.push(ann);
           }
         }
+      }
+
+      if (matchedCount === 0 && fallbackCandidates.length > 0) {
+        applyToAnn(fallbackCandidates[fallbackCandidates.length - 1]);
       }
     }
   }
 
-  // Recompute each submission's total_score and summary_text cleanly
-  if (Array.isArray(copy.submissions)) {
-    for (const sub of copy.submissions) {
-      const subId = String(sub?.submission_id ?? '').trim();
-      if (!subId) continue;
-
-      let total = 0;
-      let counted = 0;
-      let hasReviewLeft = false;
-      for (const page of pages) {
-        if (String(page?.submission_id ?? '').trim() !== subId) continue;
-        const anns = Array.isArray(page?.annotations) ? page.annotations : [];
-        for (const ann of anns) {
-          const pe = Number(ann?.points_earned);
-          if (ann?.points_earned !== null && ann?.points_earned !== undefined && ann?.points_earned !== '' && Number.isFinite(pe)) {
-            total += pe;
-            counted += 1;
-          }
-          const st = String(ann?.status ?? '').toLowerCase();
-          const bl = String(ann?.badge_label ?? '').toUpperCase();
-          if (st === 'unverified' || bl === 'REVIEW') {
-            hasReviewLeft = true;
-          }
-        }
-        if (page) page.needs_human_review = hasReviewLeft;
-      }
-
-      if (counted > 0) {
-        sub.total_score = Number(total.toFixed(2));
-        const maxStr = sub.max_score !== undefined && sub.max_score !== null ? ` / ${formatScoreNum(sub.max_score)}` : '';
-        sub.summary_text = `Score: ${formatScoreNum(sub.total_score)}${maxStr} (teacher cluster grades applied).`;
-      }
+  if (!Array.isArray(copy.submissions)) {
+    copy.submissions = [];
+  }
+  const subById = new Map();
+  for (const s of copy.submissions) {
+    const sid = String(s?.submission_id ?? '').trim();
+    if (sid) subById.set(sid, s);
+  }
+  for (const page of pages) {
+    const pid = derivePageSubId(page);
+    if (pid && !subById.has(pid)) {
+      const created = { submission_id: pid, total_score: 0, max_score: null, summary_text: '' };
+      copy.submissions.push(created);
+      subById.set(pid, created);
     }
+  }
+
+  for (const sub of copy.submissions) {
+    const subId = String(sub?.submission_id ?? '').trim();
+    if (!subId) continue;
+
+    let total = 0;
+    let maxTotal = 0;
+    let hasMax = false;
+    let counted = 0;
+    let hasReviewLeft = false;
+    for (const page of pages) {
+      if (derivePageSubId(page) !== subId) continue;
+      let pageReviewLeft = false;
+      const anns = Array.isArray(page?.annotations) ? page.annotations : [];
+      for (const ann of anns) {
+        if (!ann || String(ann.status ?? '').toLowerCase() === 'prompt') continue;
+        const pe = Number(ann?.points_earned);
+        if (ann?.points_earned !== null && ann?.points_earned !== undefined && ann?.points_earned !== '' && Number.isFinite(pe)) {
+          total += pe;
+          counted += 1;
+        }
+        const pm = Number(ann?.points_max ?? ann?.max_points ?? ann?.points_possible);
+        if (Number.isFinite(pm) && pm > 0) {
+          maxTotal += pm;
+          hasMax = true;
+        }
+        const st = String(ann?.status ?? '').toLowerCase();
+        const bl = String(ann?.badge_label ?? '').toUpperCase();
+        if (st === 'unverified' || bl === 'REVIEW') {
+          pageReviewLeft = true;
+          hasReviewLeft = true;
+        }
+      }
+      if (page) page.needs_human_review = pageReviewLeft;
+    }
+
+    if (counted > 0) {
+      sub.total_score = Number(total.toFixed(2));
+      if (hasMax && (sub.max_score === null || sub.max_score === undefined || maxTotal > Number(sub.max_score))) {
+        sub.max_score = Number(maxTotal.toFixed(2));
+      }
+      const maxStr = sub.max_score !== undefined && sub.max_score !== null ? ` / ${formatScoreNum(sub.max_score)}` : '';
+      sub.summary_text = `Score: ${formatScoreNum(sub.total_score)}${maxStr} (teacher cluster grades applied).`;
+    }
+    sub.needs_human_review = hasReviewLeft;
   }
 
   return { merged: copy, updatedAnnotations };
