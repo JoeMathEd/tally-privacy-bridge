@@ -2047,15 +2047,71 @@ function toWinAnsiSafe(text) {
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
 }
 
+const GENERIC_CORRECT_NOTE_PATTERNS = [
+  /^expressions?\s+are\s+algebraically\s+equivalent\.?$/i,
+  /^final\s+equations?\s+are\s+equivalent\.?$/i,
+  /^equations?\s+are\s+equivalent\s+up\s+to\s+a\s+nonzero\s+scalar\s+factor\.?$/i,
+  /^comma-separated\s+roots?\s+match(?:\s*\(order-independent\))?\.?$/i,
+  /^antiderivatives?\s+agree\s+up\s+to\s+an\s+additive\s+constant\.?$/i,
+  /^final\s+answer\s+matches\s+solved\s+equation\s+value\.?$/i,
+  /^\d+\s*\/\s*\d+\s+cells?\s+correct\b/i,
+  /^matches\s+expected\b/i,
+  /^equivalent\s+to\s+expected\b/i,
+  /^exact\s+match\.?$/i,
+  /^numeric\s+value\s+matches\.?$/i,
+  /^correct\.?$/i,
+];
+
+const NOISY_INTERMEDIATE_NOTE_PATTERNS = [
+  /first\s+recorded\s+student\s+work\s+line\s*\(no\s+step\s+0\s+prompt\s+present\)/i,
+  /explanation\s+skipped\s+from\s+sequential\s+grading/i,
+  /scratchwork\s+skipped\s+from\s+sequential\s+grading/i,
+  /new\s+sub-part\s+equation\s*\(prior\s+step\s+is\s+not\s+an\s+equation\)/i,
+];
+
+function shouldDisplayAnnotationNote(ann, style) {
+  const note = String(ann?.noteText ?? '').trim();
+  if (!note) return false;
+  if (NOISY_INTERMEDIATE_NOTE_PATTERNS.some((re) => re.test(note))) {
+    return false;
+  }
+  if (style?.iconType === 'check' && GENERIC_CORRECT_NOTE_PATTERNS.some((re) => re.test(note))) {
+    return false;
+  }
+  return true;
+}
+
 function getVisibleAnnotations(pageData) {
   const rawList = Array.isArray(pageData?.annotations) ? pageData.annotations : [];
   const normalized = [];
+  const dedupeIndex = new Map();
   for (const raw of rawList) {
     if (!raw || raw._suppressed_duplicate) continue;
     const ann = normalizeAnnotation(raw);
     if (!ann) continue;
     const style = getAnnotationStyle(ann);
     if (style.isPrompt && !fbState.includePrompt) continue;
+
+    // Deduplicate repeated identical annotations (e.g., identical table-cell diagnostics on the same problem)
+    const probNorm = String(ann.problemLabel ?? raw.problem_label ?? raw.problem ?? '').trim().toLowerCase().replace(/^problem\s+/i, '');
+    const statusNorm = String(style.iconType ?? '').trim().toLowerCase();
+    const badgeNorm = String(style.badgeText ?? '').trim().toLowerCase();
+    const noteNorm = String(ann.noteText ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const isTableCellNote = /^\d+\s*\/\s*\d+\s+cells?\s+correct\b/i.test(noteNorm);
+    const shouldDedupe = Boolean(noteNorm) && (isTableCellNote || (probNorm && badgeNorm));
+    if (shouldDedupe) {
+      const key = `${probNorm}||${statusNorm}||${badgeNorm}||${noteNorm}`;
+      if (dedupeIndex.has(key)) {
+        const kept = normalized[dedupeIndex.get(key)];
+        kept.ann.u1 = Math.min(kept.ann.u1, ann.u1);
+        kept.ann.v1 = Math.min(kept.ann.v1, ann.v1);
+        kept.ann.u2 = Math.max(kept.ann.u2, ann.u2);
+        kept.ann.v2 = Math.max(kept.ann.v2, ann.v2);
+        continue;
+      }
+      dedupeIndex.set(key, normalized.length);
+    }
+
     normalized.push({ ann, style });
   }
   return normalized;
@@ -2449,9 +2505,9 @@ async function renderFbPreviewPage() {
         }
       }
 
-      // Draw every annotation rectangle, badge, and feedback note directly on canvas
-      const badgeSize = Math.max(8, Math.min(12, W * 0.019));
-      const noteSize = Math.max(7.5, Math.min(11, W * 0.016));
+      // Draw every annotation rectangle, badge, and feedback note directly on canvas (~40% larger for readability)
+      const badgeSize = Math.max(11, Math.min(17, W * 0.026));
+      const noteSize = Math.max(10.5, Math.min(15.5, W * 0.0225));
 
       for (const { ann, style } of visible) {
         const x1 = clamp01(ann.u1) * W;
@@ -2474,24 +2530,24 @@ async function renderFbPreviewPage() {
           drawCanvasPill(ann.u1, pillV, style.badgeText, style.pdfStroke, [1, 1, 1], badgeSize, style.iconType);
         }
 
-        if (fbState.showNotes && ann.noteText) {
+        if (fbState.showNotes && shouldDisplayAnnotationNote(ann, style)) {
           const rawNote = String(ann.noteText).trim();
-          const clipped = rawNote.length > 64 ? `${rawNote.slice(0, 61)}...` : rawNote;
+          const clipped = rawNote.length > 72 ? `${rawNote.slice(0, 69)}...` : rawNote;
           if (clipped) {
             ctx.save();
             ctx.font = `500 ${noteSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-            const nw = Math.min(W - 8, ctx.measureText(clipped).width + 8);
-            const nh = noteSize + 6;
+            const nw = Math.min(W - 8, ctx.measureText(clipped).width + 12);
+            const nh = noteSize + 8;
             const nx = Math.max(4, Math.min(W - nw - 4, ann.u1 * W));
-            const ny = Math.max(4, Math.min(H - nh - 4, ann.v2 * H + 3));
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+            const ny = Math.max(4, Math.min(H - nh - 4, ann.v2 * H + 4));
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
             ctx.fillRect(nx, ny, nw, nh);
             ctx.strokeStyle = 'rgba(148, 163, 184, 0.9)';
             ctx.lineWidth = 1;
             ctx.strokeRect(nx, ny, nw, nh);
             ctx.fillStyle = '#1e293b';
             ctx.textBaseline = 'top';
-            ctx.fillText(clipped, nx + 4, ny + 3, nw - 8);
+            ctx.fillText(clipped, nx + 6, ny + 4, nw - 12);
             ctx.restore();
           }
         }
@@ -2737,8 +2793,8 @@ async function exportAnnotatedPdf() {
 
       // Stamp each annotation
       const visible = getVisibleAnnotations(item.pageData);
-      const badgeSize = Math.max(6.5, Math.min(8.5, dispW * 0.013));
-      const noteSize = Math.max(6, Math.min(7.5, dispW * 0.0115));
+      const badgeSize = Math.max(9, Math.min(12, dispW * 0.0185));
+      const noteSize = Math.max(8.5, Math.min(10.5, dispW * 0.0165));
 
       for (const { ann, style } of visible) {
         const pdfRect = visualRectToPdfRect(ann.u1, ann.v1, ann.u2, ann.v2, W, H, rot);
@@ -2755,13 +2811,13 @@ async function exportAnnotatedPdf() {
         });
 
         if (fbState.showBadges && (style.iconType !== 'prompt' || style.badgeText)) {
-          const pillV = ann.v1 > 0.03 ? ann.v1 - (badgeSize + 4) / dispH : ann.v2 + 0.004;
+          const pillV = ann.v1 > 0.03 ? ann.v1 - (badgeSize + 6.5) / dispH : ann.v2 + 0.004;
           const safeText = toWinAnsiSafe(style.badgeText || '');
           const hasIcon = style.iconType && style.iconType !== 'prompt';
-          const padX = 3.5;
-          const padY = 2.5;
+          const padX = 5;
+          const padY = 3.2;
           const iconBox = hasIcon ? badgeSize * 0.95 : 0;
-          const gap = hasIcon && safeText ? 2.5 : 0;
+          const gap = hasIcon && safeText ? 3.5 : 0;
           const textW = safeText ? fontBold.widthOfTextAtSize(safeText, badgeSize) : 0;
           const pillW = Math.max(iconBox + padX * 2, padX + iconBox + gap + textW + padX);
           const pillH = badgeSize + padY * 2;
@@ -2821,14 +2877,18 @@ async function exportAnnotatedPdf() {
           }
         }
 
-        if (fbState.showNotes && ann.noteText) {
+        if (fbState.showNotes && shouldDisplayAnnotationNote(ann, style)) {
           const safeNote = toWinAnsiSafe(ann.noteText);
-          const clipped = safeNote.length > 64 ? `${safeNote.slice(0, 61)}...` : safeNote;
+          let clipped = safeNote.length > 72 ? `${safeNote.slice(0, 69)}...` : safeNote;
+          const maxNoteW = dispW * 0.96;
+          while (clipped.length > 8 && fontRegular.widthOfTextAtSize(clipped, noteSize) + 10 > maxNoteW) {
+            clipped = `${clipped.slice(0, -4)}...`;
+          }
           if (clipped) {
-            const nw = fontRegular.widthOfTextAtSize(clipped, noteSize) + 6;
-            const nh = noteSize + 4;
+            const nw = Math.min(maxNoteW, fontRegular.widthOfTextAtSize(clipped, noteSize) + 10);
+            const nh = noteSize + 6;
             const nu = Math.max(0.01, Math.min(1 - nw / dispW - 0.01, ann.u1));
-            const nv = Math.max(0.01, Math.min(1 - nh / dispH - 0.01, ann.v2 + 0.004));
+            const nv = Math.max(0.01, Math.min(1 - nh / dispH - 0.01, ann.v2 + 0.005));
             const nRect = visualRectToPdfRect(nu, nv, nu + nw / dispW, nv + nh / dispH, W, H, rot);
 
             page.drawRectangle({
@@ -2838,10 +2898,10 @@ async function exportAnnotatedPdf() {
               height: nRect.height,
               color: rgb(1, 1, 1),
               borderColor: rgb(0.58, 0.64, 0.72),
-              borderWidth: 0.5,
-              opacity: 0.92,
+              borderWidth: 0.6,
+              opacity: 0.94,
             });
-            const nTextPt = visualPointToPdfPoint(nu + 3 / dispW, nv + (nh - 2) / dispH, W, H, rot);
+            const nTextPt = visualPointToPdfPoint(nu + 5 / dispW, nv + (nh - 3.5) / dispH, W, H, rot);
             page.drawText(clipped, {
               x: nTextPt.x,
               y: nTextPt.y,
