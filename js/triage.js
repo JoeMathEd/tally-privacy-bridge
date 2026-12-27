@@ -41,9 +41,9 @@ export const DEFAULT_TRIAGE_TIERS = {
 
 export const DEFAULT_MASTERY_LABELS = [
   'Beginning',
-  'Approaching',
-  'Proficient',
-  'Exemplary',
+  'Progressing',
+  'Achieving',
+  'Extending',
 ];
 
 export const GRADING_STYLE_PRESETS = {

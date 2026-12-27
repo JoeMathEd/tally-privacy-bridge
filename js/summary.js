@@ -25,6 +25,8 @@ export function displayStudentLabel(subId, nameMap) {
   return { text: sid || 'Unknown', subId: sid, hasLocalName: false };
 }
 
+export const formatStudentDisplayId = displayStudentLabel;
+
 export function updateSummaryControls() {
   if (!els.sumGenerateBtn) return;
   const hasCurrentFeedback = Boolean(rcState.lastMergedFeedback || rcState.feedbackData || fbState.feedbackData);
@@ -40,7 +42,24 @@ export function updateSummaryControls() {
   if (els.sumShowNames) {
     els.sumShowNames.disabled = !hasNames;
   }
-  els.sumGenerateBtn.disabled = sumState.batches.length === 0 || sumState.isRunning;
+  const batchCount = sumState.batches.length;
+  const studentCount = sumState.batches.reduce((acc, b) => {
+    const subs = Array.isArray(b?.payload?.submissions) ? b.payload.submissions : [];
+    const pages = Array.isArray(b?.payload?.pages) ? b.payload.pages : [];
+    if (subs.length > 0) return acc + subs.length;
+    const ids = new Set(pages.map((p) => String(p?.submission_id ?? '').trim()).filter(Boolean));
+    return acc + ids.size;
+  }, 0);
+  if (els.sumCtaCount) {
+    if (batchCount === 0) {
+      els.sumCtaCount.textContent = 'Add a graded batch above to enable summary generation';
+    } else {
+      const bWord = batchCount === 1 ? 'batch' : 'batches';
+      const sWord = studentCount === 1 ? 'student' : 'students';
+      els.sumCtaCount.textContent = `${batchCount} ${bWord} ready · ${studentCount} ${sWord}`;
+    }
+  }
+  els.sumGenerateBtn.disabled = batchCount === 0 || sumState.isRunning;
   els.sumGenerateBtn.textContent = sumState.isRunning ? 'Generating…' : 'Generate Summary';
   if (els.sumExportBtn) {
     els.sumExportBtn.disabled = !sumState.lastSummary;

@@ -366,11 +366,7 @@ export function bindEvents() {
     fbState.showScore = els.fbOptScore.checked;
     renderFbPreviewPage();
   });
-  els.fbOptPrompt.addEventListener('change', () => {
-    fbState.includePrompt = els.fbOptPrompt.checked;
-    updateFbSummaryUI();
-    renderFbPreviewPage();
-  });
+
 
   els.fbPrevPageBtn.addEventListener('click', () => {
     if (fbState.previewIndex > 0) {
@@ -604,9 +600,9 @@ function bindTeacherPrefsEvents() {
       gradingStyle: els.prefGradingStyle?.value || 'traditional',
       masteryLabels: [
         els.prefMastery0?.value || 'Beginning',
-        els.prefMastery1?.value || 'Approaching',
-        els.prefMastery2?.value || 'Proficient',
-        els.prefMastery3?.value || 'Exemplary',
+        els.prefMastery1?.value || 'Progressing',
+        els.prefMastery2?.value || 'Achieving',
+        els.prefMastery3?.value || 'Extending',
       ],
       triageCutoffs: {
         ready: Number(els.prefCutoffReady?.value ?? 80),

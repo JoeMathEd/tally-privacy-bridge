@@ -25,6 +25,14 @@
       </div>
 
       <div class="header-right">
+        <button id="advanced-toggle" class="btn btn-ghost btn-sm gear-btn" type="button" aria-expanded="false" aria-controls="advanced-drawer" title="Advanced settings">
+          <span aria-hidden="true">⚙</span> Advanced
+        </button>
+      </div>
+    </div>
+
+    <div class="header-mode-bar">
+      <div class="container header-mode-bar-inner">
         <div class="privacy-mode-wrap">
           <button
             id="privacy-mode-pill"
@@ -55,9 +63,6 @@
             <ul id="privacy-activity-list" class="pm-activity-list"></ul>
           </div>
         </div>
-        <button id="advanced-toggle" class="btn btn-ghost btn-sm gear-btn" type="button" aria-expanded="false" aria-controls="advanced-drawer" title="Advanced settings">
-          <span aria-hidden="true">⚙</span> Advanced
-        </button>
       </div>
     </div>
 
@@ -140,9 +145,9 @@
           <div id="pref-mastery-row" class="pref-mastery-row hidden">
             <span class="hint">Mastery labels:</span>
             <input id="pref-mastery-0" type="text" maxlength="24" value="Beginning" aria-label="Mastery level 1 label" />
-            <input id="pref-mastery-1" type="text" maxlength="24" value="Approaching" aria-label="Mastery level 2 label" />
-            <input id="pref-mastery-2" type="text" maxlength="24" value="Proficient" aria-label="Mastery level 3 label" />
-            <input id="pref-mastery-3" type="text" maxlength="24" value="Exemplary" aria-label="Mastery level 4 label" />
+            <input id="pref-mastery-1" type="text" maxlength="24" value="Progressing" aria-label="Mastery level 2 label" />
+            <input id="pref-mastery-2" type="text" maxlength="24" value="Achieving" aria-label="Mastery level 3 label" />
+            <input id="pref-mastery-3" type="text" maxlength="24" value="Extending" aria-label="Mastery level 4 label" />
           </div>
         </div>
       </div>
@@ -711,23 +716,19 @@
         <div class="fb-options-row">
           <label class="checkbox-inline" for="fb-opt-badges">
             <input id="fb-opt-badges" type="checkbox" checked />
-            <span>Show score badges</span>
+            <span>Show score per problem</span>
+          </label>
+          <label class="checkbox-inline" for="fb-opt-score">
+            <input id="fb-opt-score" type="checkbox" checked />
+            <span>Show total score</span>
+          </label>
+          <label class="checkbox-inline" for="fb-opt-triage">
+            <input id="fb-opt-triage" type="checkbox" checked />
+            <span>Show triage stickers</span>
           </label>
           <label class="checkbox-inline" for="fb-opt-notes">
             <input id="fb-opt-notes" type="checkbox" checked />
             <span>Show feedback notes</span>
-          </label>
-          <label class="checkbox-inline" for="fb-opt-score">
-            <input id="fb-opt-score" type="checkbox" checked />
-            <span>Show total score banner</span>
-          </label>
-          <label class="checkbox-inline" for="fb-opt-prompt">
-            <input id="fb-opt-prompt" type="checkbox" />
-            <span>Include PROMPT tags</span>
-          </label>
-          <label class="checkbox-inline" for="fb-opt-triage">
-            <input id="fb-opt-triage" type="checkbox" checked />
-            <span>Stamp triage sticker on Page 1</span>
           </label>
         </div>
         <div class="triage-preview-strip" aria-label="Triage sticker legend">
@@ -834,12 +835,22 @@
             <span>Show student names (local only)</span>
           </label>
           <div class="sum-controls-actions">
-            <button id="sum-generate-btn" class="btn btn-primary" type="button" disabled>
-              Generate Summary
-            </button>
             <button id="sum-export-btn" class="btn btn-secondary" type="button" disabled>
               Export Summary JSON
             </button>
+          </div>
+        </div>
+
+        <div class="sum-cta-panel">
+          <div class="sum-cta-copy">
+            <strong>Ready to analyze your class?</strong>
+            <p class="hint">Build triage buckets, score distributions, reteach tips, and student groups.</p>
+          </div>
+          <div class="sum-cta-action">
+            <button id="sum-generate-btn" class="btn btn-primary sum-cta-btn" type="button" disabled>
+              Generate Summary
+            </button>
+            <span id="sum-cta-count" class="sum-cta-count">Add a graded batch above to enable summary generation</span>
           </div>
         </div>
 

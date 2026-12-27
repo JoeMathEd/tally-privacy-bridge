@@ -117,11 +117,31 @@ export function setOcrProgress(current, total, label) {
   els.ocrProgressFill.style.width = `${pct}%`;
 }
 
+export function countUniqueOcrStudents(ocrPages = liveState.ocrPages) {
+  const list = Array.isArray(ocrPages) ? ocrPages : [];
+  const ids = new Set();
+  for (const p of list) {
+    const direct = String(p?.submission_id ?? '').trim();
+    if (direct) {
+      ids.add(direct);
+      continue;
+    }
+    const pid = String(p?.page_id ?? '').trim();
+    if (pid) ids.add(pid.replace(/-P\d+$/i, '') || pid);
+  }
+  return ids.size;
+}
+
+export function shouldShowClusterButtons(studentCount) {
+  return Number(studentCount) >= 5;
+}
+
 export function updateLiveControls() {
   const hasSanitized = liveState.sanitizedPages.length > 0;
   const hasOcr = liveState.ocrPages.length > 0;
   const hasRubric = Boolean(liveState.rubric && Array.isArray(liveState.rubric.problems) && liveState.rubric.problems.length > 0);
   const busy = liveState.isDraftingRubric || liveState.isRegrading || liveState.isClustering || liveState.isGradingAll;
+  const showCluster = shouldShowClusterButtons(countUniqueOcrStudents(liveState.ocrPages));
 
   els.ocrRunBtn.disabled = !hasSanitized || liveState.ocrRunning;
   els.ocrRunBtn.textContent = liveState.ocrRunning ? 'Reading…' : hasOcr ? 'Re-read Pages with Tally' : 'Send Pages to Tally →';
@@ -140,14 +160,17 @@ export function updateLiveControls() {
   els.rubricDraftBtn.textContent = liveState.isDraftingRubric ? 'Drafting…' : 'Draft Rubric with Tally';
   els.rubricRegradeBtn.disabled = !hasOcr || !hasRubric || busy;
   els.rubricRegradeBtn.textContent = liveState.isRegrading ? 'Regrading…' : 'Regrade (Zero AI)';
-  const canCluster = hasOcr && hasRubric && !busy;
+  const canCluster = hasOcr && hasRubric && showCluster && !busy;
+  els.rubricClusterBtn.classList.toggle('hidden', !showCluster);
   els.rubricClusterBtn.disabled = !canCluster;
   els.rubricClusterBtn.textContent = liveState.isClustering ? 'Grouping…' : 'Group Open-Ended Responses';
   if (els.rcRunClusterBtn) {
+    els.rcRunClusterBtn.classList.toggle('hidden', !showCluster);
     els.rcRunClusterBtn.disabled = !canCluster;
     els.rcRunClusterBtn.textContent = liveState.isClustering ? 'Grouping…' : 'Group Similar Answers →';
   }
   if (els.rcEmptyClusterBtn) {
+    els.rcEmptyClusterBtn.classList.toggle('hidden', !showCluster);
     els.rcEmptyClusterBtn.disabled = !canCluster;
     els.rcEmptyClusterBtn.textContent = liveState.isClustering ? 'Grouping…' : 'Group Similar Answers →';
   }

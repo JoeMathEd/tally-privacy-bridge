@@ -391,3 +391,60 @@ describe('teacherPrefsState & rubric prompt-note integration', () => {
     assert.equal(typeof note, 'string');
   });
 });
+
+import { readFileSync } from 'node:fs';
+import { DEFAULT_MASTERY_LABELS } from '../js/triage.js';
+import { computeFirstPageIds, isFirstPageOfStudent } from '../js/pdf-export.js';
+import { countUniqueOcrStudents, shouldShowClusterButtons } from '../js/live-workflow.js';
+import { formatStudentDisplayId } from '../js/summary.js';
+
+describe('v36 Mastery defaults, first-page grouping & cluster gating', () => {
+  it('uses Beginning / Progressing / Achieving / Extending as default Mastery labels', () => {
+    assert.deepEqual(DEFAULT_MASTERY_LABELS, [
+      'Beginning',
+      'Progressing',
+      'Achieving',
+      'Extending',
+    ]);
+  });
+
+  it('detects first page per student even when sanitized_page_number is 1 on every page', () => {
+    const pages = [
+      { pageId: 'STU-5348-P1', submissionId: 'STU-5348', pageData: { sanitized_page_number: 1 } },
+      { pageId: 'STU-5348-P2', submissionId: 'STU-5348', pageData: { sanitized_page_number: 1 } },
+      { pageId: 'STU-5348-P3', submissionId: 'STU-5348', pageData: { sanitized_page_number: 1 } },
+      { pageId: 'STU-5340-P1', submissionId: 'STU-5340', pageData: { sanitized_page_number: 1 } },
+      { pageId: 'STU-5340-P2', submissionId: 'STU-5340', pageData: { sanitized_page_number: 1 } },
+      { pageId: 'STU-5340-P3', submissionId: 'STU-5340', pageData: { sanitized_page_number: 1 } },
+    ];
+    const firstIds = computeFirstPageIds(pages);
+    assert.equal(isFirstPageOfStudent(pages[0], firstIds), true);
+    assert.equal(isFirstPageOfStudent(pages[1], firstIds), false);
+    assert.equal(isFirstPageOfStudent(pages[2], firstIds), false);
+    assert.equal(isFirstPageOfStudent(pages[3], firstIds), true);
+    assert.equal(isFirstPageOfStudent(pages[4], firstIds), false);
+    assert.equal(isFirstPageOfStudent(pages[5], firstIds), false);
+  });
+
+  it('hides group-similar-answers buttons when fewer than 5 unique students exist', () => {
+    assert.equal(shouldShowClusterButtons(2), false);
+    assert.equal(shouldShowClusterButtons(4), false);
+    assert.equal(shouldShowClusterButtons(5), true);
+    assert.equal(shouldShowClusterButtons(12), true);
+
+    assert.equal(countUniqueOcrStudents([
+      { page_id: 'STU-1-P1', submission_id: 'STU-1' },
+      { page_id: 'STU-1-P2', submission_id: 'STU-1' },
+      { page_id: 'STU-2-P1', submission_id: 'STU-2' },
+    ]), 2);
+  });
+
+  it('declares embeddedTriagePngs in pdf-export.js and exports formatStudentDisplayId from summary.js', () => {
+    const pdfSrc = readFileSync(new URL('../js/pdf-export.js', import.meta.url), 'utf8');
+    assert.ok(pdfSrc.includes('const embeddedTriagePngs = new Map();'));
+    assert.equal(typeof formatStudentDisplayId, 'function');
+    const disp = formatStudentDisplayId('STU-5348', new Map());
+    assert.equal(disp.text, 'STU-5348');
+    assert.equal(disp.hasLocalName, false);
+  });
+});

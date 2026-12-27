@@ -97,7 +97,7 @@ export const fbState = {
   showBadges: true,
   showNotes: true,
   showScore: true,
-  includePrompt: false,
+  stampTriage: true,
   isExporting: false,
 };
 
@@ -131,6 +131,7 @@ export const els = {
   sumIncludeAi: (typeof document !== 'undefined' ? document.getElementById('sum-include-ai') : null),
   sumShowNames: (typeof document !== 'undefined' ? document.getElementById('sum-show-names') : null),
   sumGenerateBtn: (typeof document !== 'undefined' ? document.getElementById('sum-generate-btn') : null),
+  sumCtaCount: (typeof document !== 'undefined' ? document.getElementById('sum-cta-count') : null),
   sumExportBtn: (typeof document !== 'undefined' ? document.getElementById('sum-export-btn') : null),
   sumStatus: (typeof document !== 'undefined' ? document.getElementById('sum-status') : null),
   sumError: (typeof document !== 'undefined' ? document.getElementById('sum-error') : null),
@@ -239,7 +240,6 @@ export const els = {
   prefCutoffReady: (typeof document !== 'undefined' ? document.getElementById('pref-cutoff-ready') : null),
   prefCutoffAlmost: (typeof document !== 'undefined' ? document.getElementById('pref-cutoff-almost') : null),
   prefResetBtn: (typeof document !== 'undefined' ? document.getElementById('pref-reset-btn') : null),
-  fbOptPrompt: (typeof document !== 'undefined' ? document.getElementById('fb-opt-prompt') : null),
 
   fbPrevPageBtn: (typeof document !== 'undefined' ? document.getElementById('fb-prev-page-btn') : null),
   fbNextPageBtn: (typeof document !== 'undefined' ? document.getElementById('fb-next-page-btn') : null),

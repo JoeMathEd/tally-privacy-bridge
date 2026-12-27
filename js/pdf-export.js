@@ -201,7 +201,7 @@ export function getVisibleAnnotations(pageData) {
     const ann = normalizeAnnotation(raw);
     if (!ann) continue;
     const style = getAnnotationStyle(ann);
-    if (style.isPrompt && !fbState.includePrompt) continue;
+    if (style.isPrompt) continue;
 
     // Deduplicate repeated identical annotations (e.g., identical table-cell diagnostics on the same problem)
     const probNorm = String(ann.problemLabel ?? raw.problem_label ?? raw.problem ?? '').trim().toLowerCase().replace(/^problem\s+/i, '');
@@ -558,8 +558,11 @@ export async function renderFbPreviewPage() {
         ctx.restore();
       };
 
-      // Score header banner (top-left of displayed page, mirrors exportAnnotatedPdf)
-      if (fbState.showScore && (item.submissionData || item.pageData.needs_human_review)) {
+      const firstPageIds = computeFirstPageIds(fbState.matchedPages);
+      const isFirstForStudent = isFirstPageOfStudent(item, firstPageIds);
+
+      // Score header banner (Page 1 of each student only, mirrors exportAnnotatedPdf)
+      if (fbState.showScore && isFirstForStudent && (item.submissionData || item.pageData.needs_human_review)) {
         const scoreFontSize = Math.max(10, Math.min(15, W * 0.024));
         let bannerText = '';
         if (item.submissionData && item.submissionData.total_score !== undefined) {
@@ -591,8 +594,8 @@ export async function renderFbPreviewPage() {
         }
       }
 
-      // Optional triage sticker on Page 1 (top-right corner, vector pill fallback)
-      if (fbState.stampTriage && isStudentFirstPage(item)) {
+      // Optional triage sticker on Page 1 of each student only (top-right corner, vector pill fallback)
+      if (fbState.stampTriage && isFirstForStudent) {
         const tier = getTriageTierForItem(item);
         if (tier) {
           const stickerImg = await loadTriageImage(tier);
@@ -801,9 +804,11 @@ export async function exportAnnotatedPdf() {
   try {
     const { PDFDocument, StandardFonts, rgb, degrees } = state.pdfLib;
     const pdfDoc = await PDFDocument.load(fbState.pdfBytes, { ignoreEncryption: true });
+    const embeddedTriagePngs = new Map();
     const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
     const pages = pdfDoc.getPages();
+    const firstPageIds = computeFirstPageIds(fbState.matchedPages);
     const total = fbState.matchedPages.length;
 
     for (let i = 0; i < total; i += 1) {
@@ -866,8 +871,10 @@ export async function exportAnnotatedPdf() {
         });
       };
 
-      // Score header banner (top-left of displayed page)
-      if (fbState.showScore && (item.submissionData || item.pageData.needs_human_review)) {
+      const isFirstForStudent = isFirstPageOfStudent(item, firstPageIds);
+
+      // Score header banner (Page 1 of each student only)
+      if (fbState.showScore && isFirstForStudent && (item.submissionData || item.pageData.needs_human_review)) {
         const scoreFontSize = Math.max(8, Math.min(11, dispW * 0.017));
         let bannerText = '';
         if (item.submissionData && item.submissionData.total_score !== undefined) {
@@ -911,8 +918,8 @@ export async function exportAnnotatedPdf() {
         }
       }
 
-      // Optional triage sticker on Page 1 (top-right corner, pdf-lib embedPng + vector pill fallback)
-      if (fbState.stampTriage && isStudentFirstPage(item)) {
+      // Optional triage sticker on Page 1 of each student only (top-right corner, pdf-lib embedPng + vector pill fallback)
+      if (fbState.stampTriage && isFirstForStudent) {
         const tier = getTriageTierForItem(item);
         if (tier) {
           let pngImg = embeddedTriagePngs.get(tier.key);
@@ -1124,13 +1131,75 @@ export async function exportAnnotatedPdf() {
 const triageImageCache = new Map(); // tierKey -> HTMLImageElement | null
 const triageBytesCache = new Map(); // tierKey -> ArrayBuffer | null
 
-function isStudentFirstPage(item) {
-  if (!item) return false;
-  const off = Number(item.pageOffset ?? item.pageData?.page_offset);
-  if (Number.isFinite(off) && off === 1) return true;
-  if (Number.isFinite(off) && off === 0) return true;
+export function deriveStudentGroupKey(item) {
+  if (!item) return '';
+  const direct = String(item.submissionId ?? item.pageData?.submission_id ?? '').trim();
+  if (direct) return direct;
   const pid = String(item.pageId ?? item.pageData?.page_id ?? '').trim();
-  return /-P1$/i.test(pid);
+  if (!pid) return '';
+  return pid.replace(/-P\d+$/i, '') || pid;
+}
+
+function getPageOrderRank(item, fallbackIdx) {
+  const pid = String(item?.pageId ?? item?.pageData?.page_id ?? '').trim();
+  const suffix = pid.match(/-P(\d+)$/i);
+  if (suffix) {
+    return { kind: 0, num: Number(suffix[1]), idx: fallbackIdx };
+  }
+  const off = Number(item?.pageOffset ?? item?.pageData?.page_offset);
+  if (Number.isFinite(off) && off >= 0) {
+    return { kind: 1, num: off, idx: fallbackIdx };
+  }
+  const orig = Number(item?.originalPageNumber ?? item?.pageData?.original_page_number);
+  if (Number.isFinite(orig) && orig >= 0) {
+    return { kind: 2, num: orig, idx: fallbackIdx };
+  }
+  return { kind: 3, num: fallbackIdx, idx: fallbackIdx };
+}
+
+export function computeFirstPageIds(items) {
+  const list = Array.isArray(items) ? items : [];
+  const bestByStudent = new Map();
+  list.forEach((item, idx) => {
+    if (!item) return;
+    const key = deriveStudentGroupKey(item) || `__idx_${idx}`;
+    const rank = getPageOrderRank(item, idx);
+    const prev = bestByStudent.get(key);
+    if (
+      !prev ||
+      rank.kind < prev.rank.kind ||
+      (rank.kind === prev.rank.kind && rank.num < prev.rank.num) ||
+      (rank.kind === prev.rank.kind && rank.num === prev.rank.num && rank.idx < prev.rank.idx)
+    ) {
+      bestByStudent.set(key, { item, rank });
+    }
+  });
+  const firstIds = new Set();
+  for (const { item } of bestByStudent.values()) {
+    const pid = String(item.pageId ?? item.pageData?.page_id ?? '').trim();
+    if (pid) firstIds.add(pid);
+    firstIds.add(item);
+  }
+  return firstIds;
+}
+
+export function isFirstPageOfStudent(item, firstPageIds) {
+  if (!item || !firstPageIds) return false;
+  if (firstPageIds.has(item)) return true;
+  const pid = String(item.pageId ?? item.pageData?.page_id ?? '').trim();
+  return Boolean(pid && firstPageIds.has(pid));
+}
+
+function isStudentFirstPage(item, allItems = null) {
+  if (!item) return false;
+  if (Array.isArray(allItems) && allItems.length > 0) {
+    return isFirstPageOfStudent(item, computeFirstPageIds(allItems));
+  }
+  const pid = String(item.pageId ?? item.pageData?.page_id ?? '').trim();
+  if (/-P\d+$/i.test(pid)) return /-P1$/i.test(pid);
+  const off = Number(item.pageOffset ?? item.pageData?.page_offset);
+  if (Number.isFinite(off)) return off === 1 || off === 0;
+  return true;
 }
 
 function getTriageTierForItem(item) {
