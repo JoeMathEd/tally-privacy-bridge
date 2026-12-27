@@ -271,3 +271,43 @@ export function initModeIndicator() {
     }
   });
 }
+
+
+/**
+ * Pure helper: determines which sub-step card ID should receive soft
+ * mode-colored focus signaling (`data-next-step="true"`).
+ */
+export function computeNextSubStep(snap = {}) {
+  const tab = String(snap.activeTab ?? 'hide');
+  if (tab === 'hide' || tab === 'step1') {
+    if (!snap.hasPdf) return 's1-choose-pdf-card';
+    return 's1-sanitize-card';
+  }
+  if (tab === 'review' || tab === 'step2') {
+    if (!snap.hasRubric) return 's2-rubric-card';
+    if (!snap.hasGrades) return 's2-grade-card';
+    return 's2-next-step3-card';
+  }
+  if (tab === 'download' || tab === 'step3') {
+    return 's3-export-card';
+  }
+  if (tab === 'summary' || tab === 'step4') {
+    if (snap.hasSummary) return 'sum-triage-card';
+    if (snap.hasBatches) return 'sum-cta-panel';
+    return null;
+  }
+  return null;
+}
+
+export function updateNextStepHighlights(snap = {}) {
+  if (typeof document === 'undefined') return null;
+  const targetId = computeNextSubStep(snap);
+  document.querySelectorAll('[data-next-step="true"]').forEach((el) => {
+    el.removeAttribute('data-next-step');
+  });
+  if (targetId) {
+    const el = document.getElementById(targetId);
+    if (el) el.setAttribute('data-next-step', 'true');
+  }
+  return targetId;
+}

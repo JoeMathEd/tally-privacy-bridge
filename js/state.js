@@ -7,6 +7,7 @@ export const teacherPrefsState = { current: loadTeacherPrefs() };
 
 export const hooks = {
   switchTab: null,
+  syncNextStep: null,
   onNameMatchChanged: null,
   onReviewStateSaved: null,
   switchTab: null,
@@ -140,6 +141,13 @@ export const els = {
   resumeOcrStatus: (typeof document !== 'undefined' ? document.getElementById('resume-ocr-status') : null),
   resumeOcrError: (typeof document !== 'undefined' ? document.getElementById('resume-ocr-error') : null),
   resumeOcrApplyBtn: (typeof document !== 'undefined' ? document.getElementById('resume-ocr-apply-btn') : null),
+  resumeRubricInput: (typeof document !== 'undefined' ? document.getElementById('resume-rubric-input') : null),
+  resumeReviewInput: (typeof document !== 'undefined' ? document.getElementById('resume-review-input') : null),
+  resumeExtrasStatus: (typeof document !== 'undefined' ? document.getElementById('resume-extras-status') : null),
+  fbScrollBar: (typeof document !== 'undefined' ? document.getElementById('fb-preview-scroll-bar') : null),
+  fbScrollStatus: (typeof document !== 'undefined' ? document.getElementById('fb-scroll-status') : null),
+  fbShowAllBtn: (typeof document !== 'undefined' ? document.getElementById('fb-show-all-btn') : null),
+  fbScrollSentinel: (typeof document !== 'undefined' ? document.getElementById('fb-scroll-sentinel') : null),
   sumStatus: (typeof document !== 'undefined' ? document.getElementById('sum-status') : null),
   sumError: (typeof document !== 'undefined' ? document.getElementById('sum-error') : null),
   sumResults: (typeof document !== 'undefined' ? document.getElementById('sum-results') : null),

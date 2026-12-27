@@ -856,3 +856,44 @@ export function parseSavedOcrJson(rawText) {
     studentCount: submissionIds.length,
   };
 }
+
+
+/**
+ * Validate and parse a rubric.json payload without throwing.
+ * Accepts { problems: [...] }, { rubrics: { ... } }, or a bare array of problems.
+ * Returns { ok: true, data, problemCount } or { ok: false, error }.
+ */
+export function validateAndParseRubricJson(rawText) {
+  const text = String(rawText ?? '').trim();
+  if (!text) {
+    return { ok: false, error: 'Rubric JSON file is empty.' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    return { ok: false, error: `Invalid rubric JSON: ${err?.message || 'could not parse file.'}` };
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, error: 'Rubric JSON must be an object or array of problems.' };
+  }
+  if (Array.isArray(parsed)) {
+    if (parsed.length === 0) return { ok: false, error: 'Rubric array has no problems.' };
+    return { ok: true, data: parsed, problemCount: parsed.length };
+  }
+  if (Array.isArray(parsed.problems)) {
+    if (parsed.problems.length === 0) return { ok: false, error: 'Rubric "problems" array is empty.' };
+    return { ok: true, data: parsed, problemCount: parsed.problems.length };
+  }
+  if (parsed.rubrics && typeof parsed.rubrics === 'object' && !Array.isArray(parsed.rubrics)) {
+    const count = Object.keys(parsed.rubrics).length;
+    if (count === 0) return { ok: false, error: 'Rubric "rubrics" map is empty.' };
+    return { ok: true, data: parsed, problemCount: count };
+  }
+  if (parsed.problems && typeof parsed.problems === 'object' && !Array.isArray(parsed.problems)) {
+    const count = Object.keys(parsed.problems).length;
+    if (count === 0) return { ok: false, error: 'Rubric "problems" map is empty.' };
+    return { ok: true, data: parsed, problemCount: count };
+  }
+  return { ok: false, error: 'Rubric JSON must include a "problems" or "rubrics" field.' };
+}

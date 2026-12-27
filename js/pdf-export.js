@@ -401,6 +401,7 @@ export function getFbStudentChunks() {
 
 export async function renderFbPreviewPage() {
   const token = ++fbState.renderToken;
+  cleanupFbPreviewResources();
   els.fbCanvasStage.innerHTML = '';
 
   if (fbState.matchedPages.length === 0 || !fbState.pdfDoc) {
@@ -681,13 +682,163 @@ export async function renderFbPreviewPage() {
         }
       }
 
-      stage.appendChild(canvas);
+      // v39 memory safety: convert canvas to compact JPEG blob URL and release backing store immediately.
+      const blobUrl = await new Promise((resolve) => {
+        if (typeof canvas.toBlob === 'function') {
+          canvas.toBlob((blob) => resolve(blob ? URL.createObjectURL(blob) : null), 'image/jpeg', 0.85);
+        } else {
+          resolve(null);
+        }
+      });
+      if (blobUrl) {
+        fbPreviewBlobUrls.push(blobUrl);
+        const img = document.createElement('img');
+        img.src = blobUrl;
+        img.alt = `${item.pageId} preview`;
+        img.className = 'fb-thumb-img';
+        img.style.width = '100%';
+        img.style.height = 'auto';
+        img.style.display = 'block';
+        canvas.width = 0;
+        canvas.height = 0;
+        stage.appendChild(img);
+      } else {
+        stage.appendChild(canvas);
+      }
       card.appendChild(stage);
       els.fbCanvasStage.appendChild(card);
     }
+    setupFbInfiniteScroll(chunks);
   } catch (err) {
     showInlineError(els.fbError, `Preview failed: ${err.message}`);
   }
+}
+
+const fbPreviewBlobUrls = [];
+let fbScrollObserver = null;
+let fbLoadedStudentCount = 1;
+
+function cleanupFbPreviewResources() {
+  if (fbScrollObserver) {
+    fbScrollObserver.disconnect();
+    fbScrollObserver = null;
+  }
+  while (fbPreviewBlobUrls.length > 0) {
+    const u = fbPreviewBlobUrls.pop();
+    try {
+      URL.revokeObjectURL(u);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function updateFbScrollBar(loaded, total) {
+  if (!els.fbScrollBar || !els.fbScrollStatus) return;
+  if (total <= 1) {
+    els.fbScrollBar.classList.add('hidden');
+    return;
+  }
+  els.fbScrollBar.classList.remove('hidden');
+  if (loaded >= total) {
+    els.fbScrollStatus.textContent = `Showing ${loaded} / ${total} students`;
+    if (els.fbShowAllBtn) els.fbShowAllBtn.classList.add('hidden');
+  } else {
+    els.fbScrollStatus.textContent = `Showing ${loaded} / ${total} students · Scroll for more`;
+    if (els.fbShowAllBtn) els.fbShowAllBtn.classList.remove('hidden');
+  }
+}
+
+function setupFbInfiniteScroll(chunks) {
+  fbLoadedStudentCount = Math.max(fbLoadedStudentCount, 1);
+  const total = Array.isArray(chunks) ? chunks.length : 0;
+  updateFbScrollBar(Math.min(total, fbState.previewIndex + 1), total);
+  if (fbScrollObserver) {
+    fbScrollObserver.disconnect();
+    fbScrollObserver = null;
+  }
+  if (!els.fbScrollSentinel || typeof IntersectionObserver !== 'function') return;
+  if (fbState.previewIndex >= total - 1) return;
+
+  fbScrollObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      if (fbState.previewIndex < total - 1) {
+        fbState.previewIndex += 1;
+        fbLoadedStudentCount = fbState.previewIndex + 1;
+        appendNextStudentPreview(chunks[fbState.previewIndex], total);
+      }
+      break;
+    }
+  }, { rootMargin: '160px' });
+  fbScrollObserver.observe(els.fbScrollSentinel);
+}
+
+async function appendNextStudentPreview(chunk, totalStudents) {
+  if (!chunk || !els.fbCanvasStage || !fbState.pdfDoc) return;
+  const header = document.createElement('div');
+  header.className = 'fb-student-divider';
+  const chunkSub = fbState.submissionsById.get(chunk.id) || chunk.pages.find((p) => p.submissionData)?.submissionData || null;
+  const scoreTxt = chunkSub && chunkSub.total_score !== undefined && chunkSub.total_score !== null
+    ? ` · Total: ${formatScoreNum(chunkSub.total_score)}${chunkSub.max_score !== undefined && chunkSub.max_score !== null ? `/${formatScoreNum(chunkSub.max_score)}` : ''}`
+    : '';
+  header.textContent = `${chunk.id}${scoreTxt} · ${chunk.pages.length} page${chunk.pages.length === 1 ? '' : 's'}`;
+  els.fbCanvasStage.appendChild(header);
+
+  const firstPageIds = computeFirstPageIds(fbState.matchedPages);
+  for (const item of chunk.pages) {
+    const pdfPage = await fbState.pdfDoc.getPage(item.originalPageNumber);
+    const baseVp = pdfPage.getViewport({ scale: 1 });
+    const scale = Math.min(1.15, Math.max(0.45, 360 / Math.max(1, baseVp.width)));
+    const vp = pdfPage.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(vp.width);
+    canvas.height = Math.round(vp.height);
+    const ctx = canvas.getContext('2d');
+    await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
+
+    const blobUrl = await new Promise((resolve) => {
+      if (typeof canvas.toBlob === 'function') {
+        canvas.toBlob((blob) => resolve(blob ? URL.createObjectURL(blob) : null), 'image/jpeg', 0.85);
+      } else {
+        resolve(null);
+      }
+    });
+    const card = document.createElement('div');
+    card.className = 'fb-thumb-card';
+    const meta = document.createElement('div');
+    meta.className = 'fb-thumb-meta';
+    meta.textContent = `${item.pageId}${isFirstPageOfStudent(item, firstPageIds) ? ' · Page 1' : ''}`;
+    card.appendChild(meta);
+    if (blobUrl) {
+      fbPreviewBlobUrls.push(blobUrl);
+      const img = document.createElement('img');
+      img.src = blobUrl;
+      img.alt = `${item.pageId} preview`;
+      img.style.width = '100%';
+      img.style.height = 'auto';
+      img.style.display = 'block';
+      canvas.width = 0;
+      canvas.height = 0;
+      card.appendChild(img);
+    } else {
+      card.appendChild(canvas);
+    }
+    els.fbCanvasStage.appendChild(card);
+  }
+  updateFbScrollBar(Math.min(totalStudents, fbState.previewIndex + 1), totalStudents);
+  if (els.fbPageIndicator) {
+    els.fbPageIndicator.textContent = `Student ${fbState.previewIndex + 1} of ${totalStudents}`;
+  }
+}
+
+export async function showAllFbPreviewStudents() {
+  const chunks = getFbStudentChunks();
+  while (fbState.previewIndex < chunks.length - 1) {
+    fbState.previewIndex += 1;
+    await appendNextStudentPreview(chunks[fbState.previewIndex], chunks.length);
+  }
+  updateFbScrollBar(chunks.length, chunks.length);
 }
 
 export async function handleFbPdfSelected(file) {

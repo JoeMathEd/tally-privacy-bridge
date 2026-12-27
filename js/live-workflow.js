@@ -30,6 +30,7 @@ import {
   setGenericProgress,
   setProgress,
   parseSavedOcrJson,
+  validateAndParseRubricJson,
   showInlineError,
   showStatusBanner,
   tallySet,
@@ -841,10 +842,15 @@ export async function loadRubricFile(file) {
   if (!file) return;
   showInlineError(els.rubricError, '');
   try {
-    const raw = JSON.parse(await file.text());
-    liveState.rubric = normalizeRubricData(raw);
+    const text = await file.text();
+    const res = validateAndParseRubricJson(text);
+    if (!res.ok) {
+      throw new Error(res.error);
+    }
+    liveState.rubric = normalizeRubricData(res.data);
     liveState.rubricFileName = file.name;
     renderRubricEditor();
+    logModeEvent('local', `Imported rubric JSON (${liveState.rubric.problems.length} problem${liveState.rubric.problems.length === 1 ? '' : 's'}) locally`);
     showStatusBanner(
       els.rubricStatusBanner,
       els.rubricStatusText,
@@ -852,6 +858,7 @@ export async function loadRubricFile(file) {
       false,
     );
     tallySet('happy', 'Rubric loaded! Ready to regrade or group responses.');
+    if (typeof hooks.syncNextStep === 'function') hooks.syncNextStep();
   } catch (err) {
     showInlineError(els.rubricError, `Could not load rubric JSON: ${err.message}`);
     tallySet('oops', 'Couldn’t read that rubric file — check the JSON format.');
@@ -862,7 +869,9 @@ export function downloadRubricJson() {
   if (!liveState.rubric) return;
   const blob = new Blob([JSON.stringify(liveState.rubric, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
-  triggerDownload(url, liveState.rubricFileName || 'rubric.json');
+  const outName = liveState.rubricFileName || 'rubric.json';
+  triggerDownload(url, outName);
+  logModeEvent('local', `Exported ${outName} locally`);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -2342,6 +2351,16 @@ export async function runCluster() {
 // ============================================================
 
 let pendingResumeOcr = null;
+let pendingResumeRubric = null;
+let pendingResumeReview = null;
+
+function updateResumeExtrasStatus() {
+  if (!els.resumeExtrasStatus) return;
+  const parts = [];
+  if (pendingResumeRubric) parts.push(`Rubric: ${pendingResumeRubric.problemCount} problem${pendingResumeRubric.problemCount === 1 ? '' : 's'} (${pendingResumeRubric.fileName})`);
+  if (pendingResumeReview) parts.push(`Review state: ${pendingResumeReview.fileName}`);
+  els.resumeExtrasStatus.textContent = parts.length > 0 ? parts.join(' · ') : 'Optional: attach rubric.json or review_state.json to restore more of your session.';
+}
 
 export async function handleResumeOcrFile(file) {
   pendingResumeOcr = null;
@@ -2375,24 +2394,80 @@ export async function handleResumeOcrFile(file) {
   }
 }
 
+export async function handleResumeRubricFile(file) {
+  pendingResumeRubric = null;
+  showInlineError(els.resumeOcrError, '');
+  if (!file) {
+    updateResumeExtrasStatus();
+    return;
+  }
+  try {
+    const res = validateAndParseRubricJson(await file.text());
+    if (!res.ok) {
+      showInlineError(els.resumeOcrError, res.error);
+      updateResumeExtrasStatus();
+      return;
+    }
+    pendingResumeRubric = { data: res.data, problemCount: res.problemCount, fileName: file.name };
+    updateResumeExtrasStatus();
+  } catch (err) {
+    showInlineError(els.resumeOcrError, err?.message || 'Could not read rubric JSON.');
+  }
+}
+
+export async function handleResumeReviewFile(file) {
+  pendingResumeReview = null;
+  showInlineError(els.resumeOcrError, '');
+  if (!file) {
+    updateResumeExtrasStatus();
+    return;
+  }
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('Review state JSON must be an object.');
+    }
+    pendingResumeReview = { data: parsed, fileName: file.name };
+    updateResumeExtrasStatus();
+  } catch (err) {
+    showInlineError(els.resumeOcrError, `Invalid review state JSON: ${err?.message || 'could not parse file.'}`);
+  }
+}
+
 export function applySavedOcrAndSkip() {
   if (!pendingResumeOcr || !Array.isArray(pendingResumeOcr.pages) || pendingResumeOcr.pages.length === 0) {
     return;
   }
   const { pages, pageCount, studentCount, fileName } = pendingResumeOcr;
   liveState.ocrPages = pages;
+  const restored = [`${pageCount} OCR page${pageCount === 1 ? '' : 's'}`];
+
+  if (pendingResumeRubric) {
+    liveState.rubric = normalizeRubricData(pendingResumeRubric.data);
+    liveState.rubricFileName = pendingResumeRubric.fileName;
+    renderRubricEditor();
+    restored.push(`rubric (${liveState.rubric.problems.length} problems)`);
+  }
+  if (pendingResumeReview && typeof hooks.restoreReviewState === 'function') {
+    hooks.restoreReviewState(pendingResumeReview.data);
+    restored.push('review state');
+  }
+
   showInlineError(els.resumeOcrError, '');
   showStatusBanner(
     els.rubricStatusBanner,
     els.rubricStatusText,
-    `Loaded ${pageCount} saved OCR page${pageCount === 1 ? '' : 's'} from ${fileName || 'saved JSON'} (skipped OCR).`,
+    `Restored ${restored.join(' + ')} from ${fileName || 'saved JSON'} (skipped OCR).`,
     false,
   );
   updateLiveControls();
-  logModeEvent('local', `Loaded ${pageCount} saved OCR page${pageCount === 1 ? '' : 's'} (${studentCount} student${studentCount === 1 ? '' : 's'}) locally — skipped OCR`);
-  tallySet('happy', `Loaded ${pageCount} saved OCR pages — ready to draft a rubric or grade.`);
+  logModeEvent('local', `Restored ${restored.join(' + ')} (${studentCount} student${studentCount === 1 ? '' : 's'}) locally — skipped OCR`);
+  tallySet('happy', `Restored ${restored.join(' + ')} — ready to review or grade.`);
   if (typeof hooks.switchTab === 'function') {
     hooks.switchTab('review');
+  }
+  if (typeof hooks.syncNextStep === 'function') {
+    hooks.syncNextStep();
   }
 }
 
@@ -2402,6 +2477,20 @@ export function bindResumeOcrEvents() {
       const file = els.resumeOcrInput.files?.[0] ?? null;
       handleResumeOcrFile(file);
       els.resumeOcrInput.value = '';
+    });
+  }
+  if (els.resumeRubricInput) {
+    els.resumeRubricInput.addEventListener('change', () => {
+      const file = els.resumeRubricInput.files?.[0] ?? null;
+      handleResumeRubricFile(file);
+      els.resumeRubricInput.value = '';
+    });
+  }
+  if (els.resumeReviewInput) {
+    els.resumeReviewInput.addEventListener('change', () => {
+      const file = els.resumeReviewInput.files?.[0] ?? null;
+      handleResumeReviewFile(file);
+      els.resumeReviewInput.value = '';
     });
   }
   if (els.resumeOcrApplyBtn) {

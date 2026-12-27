@@ -475,20 +475,7 @@ describe('v37 Class Summary PDF sanitizer & Step 4 layout', () => {
     assert.ok(overallIdx > nmIdx, 'Overall Summary must come after #nm-drawer-details');
     assert.ok(pdfBtnIdx > overallIdx, '#sum-export-pdf-btn must sit at the bottom of Step 4 results');
   });
-  it('places #privacy-mode-pill in the bottom bar of the hero <header>, after the brand block and outside .header-right', () => {
-    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-    const headerStart = html.indexOf('<header class="site-header">');
-    const headerEnd = html.indexOf('</header>', headerStart);
-    const brandEnd = html.indexOf('class="header-right"', headerStart);
-    const modeBarIdx = html.indexOf('class="header-mode-bar"', headerStart);
-    const pillIdx = html.indexOf('id="privacy-mode-pill"', headerStart);
-    const popoverIdx = html.indexOf('id="privacy-activity-popover"', headerStart);
-    const advDrawerIdx = html.indexOf('id="advanced-drawer"', headerStart);
 
-    assert.ok(headerStart > -1 && headerEnd > headerStart);
-    assert.ok(modeBarIdx > brandEnd && modeBarIdx < advDrawerIdx, '.header-mode-bar must sit below .header-inner/.header-right inside <header>');
-    assert.ok(pillIdx > modeBarIdx && popoverIdx > pillIdx && popoverIdx < advDrawerIdx, '#privacy-mode-pill and popover must be inside .header-mode-bar');
-  });
 
 });
 
@@ -537,5 +524,52 @@ describe('v38 parseSavedOcrJson (quiet Step 1 resume drawer)', () => {
     assert.equal(parseSavedOcrJson('{}').ok, false);
     assert.equal(parseSavedOcrJson('{"ocr_pages": []}').ok, false);
     assert.equal(parseSavedOcrJson('["bad"]').ok, false);
+  });
+});
+
+import { computeNextSubStep } from '../js/mode-indicator.js';
+import { validateAndParseRubricJson } from '../js/utils.js';
+
+describe('v39 sticky Tally mode bar, next-step signaling & rubric JSON validation', () => {
+  it('computes expected next sub-step card IDs across Steps 1-4', () => {
+    assert.equal(computeNextSubStep({ activeTab: 'hide', hasPdf: false }), 's1-choose-pdf-card');
+    assert.equal(computeNextSubStep({ activeTab: 'hide', hasPdf: true }), 's1-sanitize-card');
+    assert.equal(computeNextSubStep({ activeTab: 'review', hasRubric: false, hasGrades: false }), 's2-rubric-card');
+    assert.equal(computeNextSubStep({ activeTab: 'review', hasRubric: true, hasGrades: false }), 's2-grade-card');
+    assert.equal(computeNextSubStep({ activeTab: 'review', hasRubric: true, hasGrades: true }), 's2-next-step3-card');
+    assert.equal(computeNextSubStep({ activeTab: 'download' }), 's3-export-card');
+    assert.equal(computeNextSubStep({ activeTab: 'summary', hasBatches: false, hasSummary: false }), null);
+    assert.equal(computeNextSubStep({ activeTab: 'summary', hasBatches: true, hasSummary: false }), 'sum-cta-panel');
+    assert.equal(computeNextSubStep({ activeTab: 'summary', hasBatches: true, hasSummary: true }), 'sum-triage-card');
+  });
+
+  it('validates rubric JSON payloads cleanly without throwing', () => {
+    const okArr = validateAndParseRubricJson(JSON.stringify([{ problem_id: '1', points: 2 }]));
+    assert.equal(okArr.ok, true);
+    assert.equal(okArr.problemCount, 1);
+
+    const okObj = validateAndParseRubricJson(JSON.stringify({ rubrics: { '1': { max_points: 3 }, '2': { max_points: 4 } } }));
+    assert.equal(okObj.ok, true);
+    assert.equal(okObj.problemCount, 2);
+
+    assert.equal(validateAndParseRubricJson('').ok, false);
+    assert.equal(validateAndParseRubricJson('{broken').ok, false);
+    assert.equal(validateAndParseRubricJson('{}').ok, false);
+    assert.equal(validateAndParseRubricJson('{"problems":[]}').ok, false);
+  });
+
+  it('places #privacy-mode-pill inside the sticky Tally companion banner (#tally-sticky-bar), not <header>', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const headerStart = html.indexOf('<header class="site-header">');
+    const headerEnd = html.indexOf('</header>', headerStart);
+    const stickyStart = html.indexOf('id="tally-sticky-bar"');
+    const mainStart = html.indexOf('<main class="container">');
+    const pillIdx = html.indexOf('id="privacy-mode-pill"');
+    const popoverIdx = html.indexOf('id="privacy-activity-popover"');
+
+    assert.ok(headerStart > -1 && headerEnd > headerStart);
+    assert.ok(stickyStart > headerEnd && mainStart > stickyStart);
+    assert.ok(pillIdx > stickyStart && pillIdx < mainStart, '#privacy-mode-pill must be inside #tally-sticky-bar');
+    assert.ok(popoverIdx > pillIdx && popoverIdx < mainStart, '#privacy-activity-popover must be inside #tally-sticky-bar');
   });
 });

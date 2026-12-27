@@ -4029,3 +4029,95 @@ body[data-execution-mode="ai"] .privacy-mode-topbar {
   font-size: 0.78rem;
   color: var(--text-muted, #64748b);
 }
+
+
+/* ============================================================ */
+/* v39: Sticky Tally mode bar, mode-colored next-step borders,  */
+/*      Step 3 infinite scroll & optional resume extras         */
+/* ============================================================ */
+
+body[data-execution-mode="local"] {
+  --mode-accent: #0f766e;
+  --mode-glow: rgba(15, 118, 110, 0.16);
+}
+
+body[data-execution-mode="math"] {
+  --mode-accent: #2563eb;
+  --mode-glow: rgba(37, 99, 235, 0.18);
+}
+
+body[data-execution-mode="ai"] {
+  --mode-accent: #7c3aed;
+  --mode-glow: rgba(124, 58, 237, 0.18);
+}
+
+.tally-mode-bar {
+  border-top: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(255, 255, 255, 0.88);
+  padding: 6px 0;
+}
+
+.tally-mode-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tally-mode-bar .privacy-activity-popover {
+  left: 0;
+  right: auto;
+}
+
+@media (max-width: 640px) {
+  .tally-mode-bar .privacy-mode-pill {
+    max-width: 100%;
+    font-size: 0.72rem;
+  }
+}
+
+[data-next-step="true"] {
+  border: 2.5px solid var(--mode-accent, #0f766e) !important;
+  box-shadow: 0 0 0 3px var(--mode-glow, rgba(15, 118, 110, 0.16)) !important;
+  transition: border-color 250ms ease, box-shadow 250ms ease;
+}
+
+.resume-extras-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.resume-extras-status {
+  font-size: 0.78rem;
+  color: var(--text-muted, #64748b);
+  flex: 1 1 200px;
+}
+
+.fb-scroll-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 0 4px;
+  font-size: 0.84rem;
+}
+
+.fb-scroll-sentinel {
+  width: 100%;
+  height: 12px;
+}
+
+.fb-student-divider {
+  grid-column: 1 / -1;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg, #f1f5f9);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+}

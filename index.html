@@ -30,42 +30,6 @@
         </button>
       </div>
     </div>
-
-    <div class="header-mode-bar">
-      <div class="container header-mode-bar-inner">
-        <div class="privacy-mode-wrap">
-          <button
-            id="privacy-mode-pill"
-            class="privacy-mode-pill"
-            type="button"
-            data-mode="local"
-            aria-expanded="false"
-            aria-controls="privacy-activity-popover"
-            title="Live execution mode — click to view recent RAM-only activity"
-          >
-            <span class="pm-dot" aria-hidden="true"></span>
-            <span id="privacy-mode-icon" class="pm-icon" aria-hidden="true">🔒</span>
-            <span id="privacy-mode-label" class="pm-label">Local only · Names stay on your device</span>
-            <span id="privacy-activity-count" class="pm-count-badge hidden" aria-hidden="true"></span>
-          </button>
-
-          <div id="privacy-activity-popover" class="privacy-activity-popover hidden" role="dialog" aria-label="Recent privacy mode activity">
-            <div class="pm-popover-head">
-              <div>
-                <strong>Activity log</strong>
-                <small>RAM-only · Never saved or sent</small>
-              </div>
-              <div class="pm-popover-actions">
-                <button id="privacy-activity-clear" class="btn btn-ghost btn-xs" type="button">Clear</button>
-                <button id="privacy-activity-close" class="btn btn-ghost btn-xs" type="button" aria-label="Close activity log">✕</button>
-              </div>
-            </div>
-            <ul id="privacy-activity-list" class="pm-activity-list"></ul>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- Collapsible Advanced Drawer (API settings, OCR JSON, state export/load, Show Tally toggle) -->
     <section id="advanced-drawer" class="advanced-drawer hidden" aria-label="Advanced settings">
       <div class="container advanced-inner">
@@ -191,6 +155,40 @@
     <div class="container tally-sticky-inner">
       <div id="tally-companion-mount" class="tally-slot tally-slot-hero" aria-label="Tally assistant"></div>
     </div>
+    <div class="tally-mode-bar">
+      <div class="container tally-mode-bar-inner">
+        <div class="privacy-mode-wrap">
+          <button
+            id="privacy-mode-pill"
+            class="privacy-mode-pill"
+            type="button"
+            data-mode="local"
+            aria-expanded="false"
+            aria-controls="privacy-activity-popover"
+            title="Live execution mode — click to view recent RAM-only activity"
+          >
+            <span class="pm-dot" aria-hidden="true"></span>
+            <span id="privacy-mode-icon" class="pm-icon" aria-hidden="true">🔒</span>
+            <span id="privacy-mode-label" class="pm-label">Local only · Names stay on your device</span>
+            <span id="privacy-activity-count" class="pm-count-badge hidden" aria-hidden="true"></span>
+          </button>
+
+          <div id="privacy-activity-popover" class="privacy-activity-popover hidden" role="dialog" aria-label="Recent privacy mode activity">
+            <div class="pm-popover-head">
+              <div>
+                <strong>Activity log</strong>
+                <small>RAM-only · Never saved or sent</small>
+              </div>
+              <div class="pm-popover-actions">
+                <button id="privacy-activity-clear" class="btn btn-ghost btn-xs" type="button">Clear</button>
+                <button id="privacy-activity-close" class="btn btn-ghost btn-xs" type="button" aria-label="Close activity log">✕</button>
+              </div>
+            </div>
+            <ul id="privacy-activity-list" class="pm-activity-list"></ul>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <main class="container">
@@ -208,7 +206,7 @@
     <!-- STEP 1: PREP & PROTECT                                            -->
     <!-- ============================================================ -->
     <div id="panel-hide" role="tabpanel" aria-labelledby="step-btn-1">
-      <section class="card">
+      <section id="s1-choose-pdf-card" class="card">
         <div class="card-head">
           <h2>Choose your class scan PDF</h2>
           <p class="hint-lg">We’ll replace names with random IDs and flatten every page at high resolution (200 DPI).</p>
@@ -297,7 +295,7 @@
         <div id="preview-grid" class="preview-grid"></div>
       </section>
 
-      <section class="card">
+      <section id="s1-sanitize-card" class="card">
         <div class="action-row">
           <button id="sanitize-btn" class="btn btn-primary btn-lg" type="button" disabled>
             Prepare Anonymous PDF
@@ -444,6 +442,17 @@
               Use saved OCR &amp; skip to rubric / grading
             </button>
           </div>
+          <div class="resume-extras-row">
+            <label class="btn btn-ghost btn-xs resume-ocr-file-label" for="resume-rubric-input">
+              + Optional rubric.json
+              <input id="resume-rubric-input" class="sr-only-file-input" type="file" accept="application/json,.json" />
+            </label>
+            <label class="btn btn-ghost btn-xs resume-ocr-file-label" for="resume-review-input">
+              + Optional review_state.json
+              <input id="resume-review-input" class="sr-only-file-input" type="file" accept="application/json,.json" />
+            </label>
+            <span id="resume-extras-status" class="resume-extras-status">Optional: attach rubric.json or review_state.json to restore more of your session.</span>
+          </div>
           <p id="resume-ocr-error" class="inline-error hidden" role="alert"></p>
           <p class="resume-ocr-tip">Tip: you can also drop the original PDF above later if you want to stamp annotated PDFs in Step 3.</p>
         </div>
@@ -455,7 +464,7 @@
     <!-- ============================================================ -->
     <div id="panel-review" class="hidden" role="tabpanel" aria-labelledby="step-btn-2">
       <!-- Live Rubric Editor + Instant Regrade / Clustering -->
-      <section class="card rubric-card">
+      <section id="s2-rubric-card" class="card rubric-card">
         <div class="card-head-split">
           <div>
             <h2>Rubric &amp; live grading tools</h2>
@@ -501,7 +510,7 @@
                 <input id="rubric-file-input" type="file" accept="application/json,.json" />
               </label>
               <button id="rubric-add-problem-btn" class="btn btn-ghost btn-sm" type="button">+ Add Problem</button>
-              <button id="rubric-download-btn" class="btn btn-ghost btn-sm" type="button" disabled>Download rubric.json</button>
+              <button id="rubric-download-btn" class="btn btn-ghost btn-sm" type="button" disabled>Export Rubric JSON</button>
             </div>
             <div class="rubric-toolbar-right">
               <span id="rubric-file-name" class="muted">No rubric loaded</span>
@@ -609,7 +618,7 @@
         </details>
       </section>
 
-      <section class="card">
+      <section id="s2-grade-card" class="card">
         <div class="card-head-split">
           <div>
             <h2>Pick a problem</h2>
@@ -654,7 +663,7 @@
         <div id="rc-clusters-container" class="rc-clusters-container"></div>
       </section>
 
-      <section class="card">
+      <section id="s2-next-step3-card" class="card">
         <div class="action-row">
           <button id="rc-send-to-fb-btn" class="btn btn-primary btn-lg" type="button" disabled>
             Save Scores &amp; Go to Step 3 →
@@ -783,10 +792,15 @@
             <button id="fb-chunk-next" class="btn btn-ghost btn-xs" type="button">Next pages</button>
           </div>
           <div id="fb-canvas-stage" class="fb-chunk-thumbs-grid"></div>
+          <div id="fb-preview-scroll-bar" class="fb-scroll-bar hidden">
+            <span id="fb-scroll-status" class="muted">Showing 1 / 1 students</span>
+            <button id="fb-show-all-btn" class="btn btn-ghost btn-xs hidden" type="button">Show all</button>
+          </div>
+          <div id="fb-scroll-sentinel" class="fb-scroll-sentinel" aria-hidden="true"></div>
         </div>
       </section>
 
-      <section class="card">
+      <section id="s3-export-card" class="card">
         <div class="action-row">
           <button id="fb-download-btn" class="btn btn-primary btn-lg" type="button" disabled>
             Download Annotated PDF
@@ -856,7 +870,7 @@
           </label>
         </div>
 
-        <div class="sum-cta-panel">
+        <div id="sum-cta-panel" class="sum-cta-panel">
           <div class="sum-cta-copy">
             <strong>Ready to analyze your class?</strong>
             <p class="hint">Build triage buckets, score distributions, reteach tips, and student groups.</p>

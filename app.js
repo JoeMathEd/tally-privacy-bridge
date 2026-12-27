@@ -1,7 +1,7 @@
 import {
   saveTeacherPrefs,
   resetTeacherPrefs } from './js/triage.js';
-import { initModeIndicator } from './js/mode-indicator.js';
+import { initModeIndicator, updateNextStepHighlights } from './js/mode-indicator.js';
 // TALLY Privacy Bridge v32 — Thin ES module bootstrapper & tab router.
 
 import {
@@ -47,6 +47,7 @@ import {
   handleFbJsonSelected,
   handleFbPdfSelected,
   renderFbPreviewPage,
+  showAllFbPreviewStudents,
   updateFbControls,
   updateFbSummaryUI,
 } from './js/pdf-export.js';
@@ -642,7 +643,26 @@ function bindTeacherPrefsEvents() {
 initModeIndicator();
 bindTeacherPrefsEvents();
 bindSummaryEvents();
-hooks.switchTab = switchTab;
+let currentActiveTab = 'hide';
+function syncNextStep() {
+  updateNextStepHighlights({
+    activeTab: currentActiveTab,
+    hasPdf: Boolean(state.pdfDoc),
+    hasRubric: Boolean(liveState.rubric && Array.isArray(liveState.rubric.problems) && liveState.rubric.problems.length > 0),
+    hasGrades: Boolean(rcState.lastMergedFeedback || rcState.feedbackData || fbState.feedbackData),
+    hasBatches: sumState.batches.length > 0,
+    hasSummary: Boolean(sumState.lastSummary),
+  });
+}
+hooks.switchTab = (tab) => {
+  currentActiveTab = tab;
+  switchTab(tab);
+  syncNextStep();
+};
+hooks.syncNextStep = syncNextStep;
+if (els.fbShowAllBtn) {
+  els.fbShowAllBtn.addEventListener('click', showAllFbPreviewStudents);
+}
 bindNameMatchEvents();
 bindResumeOcrEvents();
 initApiSettings();
@@ -659,3 +679,4 @@ updateLiveControls();
 renderRubricEditor();
 initLibraries();
 loadOcrCheckpoint().then(() => updateOcrCheckpointBanner());
+syncNextStep();
