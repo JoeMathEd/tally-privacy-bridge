@@ -17,10 +17,29 @@ import {
 import { buildApiHeaders, formatApiError, getApiConfig } from './api.js';
 import { getLocalStudentNameMap } from './name-match.js';
 
-export function displayStudentLabel(subId, nameMap) {
+let userExplicitlyUncheckedNames = false;
+let prevMatchedNameCount = 0;
+
+export function lookupNameCaseInsensitive(nameMap, subId) {
+  if (!nameMap || typeof nameMap.get !== 'function') return null;
   const sid = String(subId ?? '').trim();
-  if (els.sumShowNames?.checked && nameMap && nameMap.has(sid)) {
-    return { text: nameMap.get(sid), subId: sid, hasLocalName: true };
+  if (!sid) return null;
+  if (nameMap.has(sid)) return nameMap.get(sid);
+  const low = sid.toLowerCase();
+  for (const [k, v] of nameMap.entries()) {
+    if (String(k ?? '').trim().toLowerCase() === low) return v;
+  }
+  return null;
+}
+
+export function displayStudentLabel(subId, nameMap, forceShowNames = null) {
+  const sid = String(subId ?? '').trim();
+  const showNames = forceShowNames === null ? Boolean(els.sumShowNames?.checked) : Boolean(forceShowNames);
+  if (showNames && nameMap) {
+    const matched = lookupNameCaseInsensitive(nameMap, sid);
+    if (matched) {
+      return { text: matched, subId: sid, hasLocalName: true };
+    }
   }
   return { text: sid || 'Unknown', subId: sid, hasLocalName: false };
 }
@@ -38,10 +57,18 @@ export function updateSummaryControls() {
       ? 'Adds your latest Step 2/3 graded results in one click.'
       : 'No graded results in memory yet — upload feedback.json files above.';
   }
-  const hasNames = getLocalStudentNameMap().size > 0;
+  const matchedCount = getLocalStudentNameMap().size;
+  const hasNames = matchedCount > 0;
   if (els.sumShowNames) {
     els.sumShowNames.disabled = !hasNames;
+    if (hasNames && prevMatchedNameCount === 0 && !userExplicitlyUncheckedNames) {
+      els.sumShowNames.checked = true;
+    }
+    if (!hasNames) {
+      userExplicitlyUncheckedNames = false;
+    }
   }
+  prevMatchedNameCount = matchedCount;
   const batchCount = sumState.batches.length;
   const studentCount = sumState.batches.reduce((acc, b) => {
     const subs = Array.isArray(b?.payload?.submissions) ? b.payload.submissions : [];
@@ -921,6 +948,7 @@ export function bindSummaryEvents() {
   }
   if (els.sumShowNames) {
     els.sumShowNames.addEventListener('change', () => {
+      userExplicitlyUncheckedNames = !els.sumShowNames.checked;
       if (sumState.lastSummary) renderClassSummary(sumState.lastSummary);
     });
   }

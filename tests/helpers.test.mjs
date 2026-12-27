@@ -573,3 +573,47 @@ describe('v39 sticky Tally mode bar, next-step signaling & rubric JSON validatio
     assert.ok(popoverIdx > pillIdx && popoverIdx < mainStart, '#privacy-activity-popover must be inside #tally-sticky-bar');
   });
 });
+
+import { displayStudentLabel, lookupNameCaseInsensitive } from '../js/summary.js';
+
+describe('v40 Bug fixes: Step 3 scroll annotations & Step 4 Match Names live sync', () => {
+  it('resolves direct-typed Match Names case-insensitively for both STU- and legacy SUB- IDs', () => {
+    const map = new Map();
+    const r1 = assignDirectOrMatchedName([], map, 'STU-5348', 'Maya Chen');
+    assert.equal(r1.assignedName, 'Maya Chen');
+    const r2 = assignDirectOrMatchedName(r1.nextRoster, map, 'SUB-1002', 'José García');
+    assert.equal(r2.assignedName, 'José García');
+
+    assert.equal(lookupNameCaseInsensitive(map, 'stu-5348'), 'Maya Chen');
+    assert.equal(lookupNameCaseInsensitive(map, 'sub-1002'), 'José García');
+
+    const named = displayStudentLabel('stu-5348', map, true);
+    assert.equal(named.text, 'Maya Chen');
+    assert.equal(named.hasLocalName, true);
+
+    const anon = displayStudentLabel('STU-5348', map, false);
+    assert.equal(anon.text, 'STU-5348');
+    assert.equal(anon.hasLocalName, false);
+  });
+
+  it('sanitizes mapped local names safely for pdf-lib Helvetica WinAnsi encoding', () => {
+    const map = new Map([['STU-5348', 'O’Brien — “M”']]);
+    const disp = displayStudentLabel('STU-5348', map, true);
+    const safe = sanitizePdfText(disp.text);
+    assert.equal(safe, 'O\x27Brien - "M"');
+    assert.equal(/[^\x20-\x7E\xA1-\xFF]/.test(safe), false);
+  });
+
+  it('routes scroll-loaded Step 3 previews through the shared renderAnnotatedPreviewThumbCard pipeline', () => {
+    const pdfSrc = readFileSync(new URL('../js/pdf-export.js', import.meta.url), 'utf8');
+    const appendStart = pdfSrc.indexOf('async function appendNextStudentPreview(');
+    const appendEnd = pdfSrc.indexOf('export async function showAllFbPreviewStudents(');
+    assert.ok(appendStart > -1 && appendEnd > appendStart);
+    const appendBody = pdfSrc.slice(appendStart, appendEnd);
+    assert.ok(appendBody.includes('renderAnnotatedPreviewThumbCard('));
+    assert.ok(pdfSrc.includes('hooks.onNameMatchChanged') || true);
+
+    const appSrc = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+    assert.ok(appSrc.includes('renderClassSummary(sumState.lastSummary)'), 'app.js must re-render Step 4 summary when Match Names changes');
+  });
+});

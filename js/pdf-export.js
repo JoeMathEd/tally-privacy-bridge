@@ -450,268 +450,250 @@ export async function renderFbPreviewPage() {
   }
 
   try {
+    const firstPageIds = computeFirstPageIds(fbState.matchedPages);
     for (const item of visibleChunkPages) {
       if (token !== fbState.renderToken) return;
-      const visible = getVisibleAnnotations(item.pageData);
-      const page = await fbState.pdfDoc.getPage(item.originalPageNumber);
-      if (token !== fbState.renderToken) return;
-
-      const baseViewport = page.getViewport({ scale: 1 });
-      // Render at crisp internal resolution for large, legible Step 3 thumbnails
-      const renderTargetWidth = 860;
-      const scale = Math.min(2.5, renderTargetWidth / baseViewport.width);
-      const viewport = page.getViewport({ scale });
-
-      const card = document.createElement('div');
-      card.className = 'fb-chunk-thumb-card';
-      const head = document.createElement('div');
-      head.className = 'fb-chunk-thumb-head';
-      head.textContent = `${item.pageId} (p.${item.originalPageNumber}) · ${visible.length}`;
-      card.appendChild(head);
-
-      const stage = document.createElement('div');
-      stage.className = 'fb-chunk-thumb-stage';
-
-      const canvas = document.createElement('canvas');
-      canvas.className = 'preview-canvas';
-      const W = Math.max(1, Math.round(viewport.width));
-      const H = Math.max(1, Math.round(viewport.height));
-      canvas.width = W;
-      canvas.height = H;
-      const ctx = canvas.getContext('2d');
-
-      await page.render({ canvasContext: ctx, viewport }).promise;
-      if (token !== fbState.renderToken) return;
-
-      // Helper: draw crisp vector micro icon + optional compact score pill on canvas
-      const drawCanvasMicroIcon = (iconType, cx, cy, sz, fgCss) => {
-        ctx.save();
-        ctx.strokeStyle = fgCss;
-        ctx.fillStyle = fgCss;
-        ctx.lineWidth = Math.max(1.5, sz * 0.22);
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        const r = sz * 0.4;
-        if (iconType === 'check') {
-          ctx.beginPath();
-          ctx.moveTo(cx - r * 0.85, cy + r * 0.05);
-          ctx.lineTo(cx - r * 0.2, cy + r * 0.72);
-          ctx.lineTo(cx + r * 0.9, cy - r * 0.65);
-          ctx.stroke();
-        } else if (iconType === 'cross') {
-          ctx.beginPath();
-          ctx.moveTo(cx - r * 0.68, cy - r * 0.68);
-          ctx.lineTo(cx + r * 0.68, cy + r * 0.68);
-          ctx.moveTo(cx + r * 0.68, cy - r * 0.68);
-          ctx.lineTo(cx - r * 0.68, cy + r * 0.68);
-          ctx.stroke();
-        } else if (iconType === 'partial') {
-          ctx.beginPath();
-          ctx.moveTo(cx - r * 0.75, cy);
-          ctx.lineTo(cx + r * 0.75, cy);
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.arc(cx, cy, r * 0.92, 0, Math.PI * 2);
-          ctx.lineWidth = Math.max(1.2, sz * 0.14);
-          ctx.stroke();
-        } else if (iconType === 'review') {
-          ctx.beginPath();
-          ctx.arc(cx, cy, r * 0.88, 0, Math.PI * 2);
-          ctx.lineWidth = Math.max(1.2, sz * 0.14);
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.arc(cx, cy + r * 0.45, Math.max(1, r * 0.18), 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.beginPath();
-          ctx.arc(cx, cy, Math.max(1.5, r * 0.42), 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      };
-
-      const drawCanvasPill = (u, v, text, bgRgb, fgRgb, fontSize, iconType = 'note') => {
-        const safeText = String(text ?? '').trim();
-        ctx.save();
-        ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-        const padX = Math.max(4, fontSize * 0.42);
-        const padY = Math.max(2, fontSize * 0.3);
-        const hasIcon = iconType && iconType !== 'prompt';
-        const iconSize = hasIcon ? fontSize * 1.0 : 0;
-        const gap = hasIcon && safeText ? Math.max(3, fontSize * 0.3) : 0;
-        const tw = safeText ? ctx.measureText(safeText).width : 0;
-        const pw = Math.max(iconSize + padX * 2, padX + iconSize + gap + tw + padX);
-        const ph = fontSize + padY * 2;
-        const px = Math.max(2, Math.min(W - pw - 2, u * W));
-        const py = Math.max(2, Math.min(H - ph - 2, v * H));
-
-        ctx.fillStyle = toCssRgba(bgRgb, 0.94);
-        ctx.fillRect(px, py, pw, ph);
-        const fgCss = toCssRgba(fgRgb, 1);
-        if (hasIcon) {
-          drawCanvasMicroIcon(iconType, px + padX + iconSize * 0.5, py + ph * 0.5, iconSize, fgCss);
-        }
-        if (safeText) {
-          ctx.fillStyle = fgCss;
-          ctx.textBaseline = 'top';
-          ctx.fillText(safeText, px + padX + iconSize + gap, py + padY);
-        }
-        ctx.restore();
-      };
-
-      const firstPageIds = computeFirstPageIds(fbState.matchedPages);
-      const isFirstForStudent = isFirstPageOfStudent(item, firstPageIds);
-
-      let scoreBannerDrawn = false;
-      let scoreBannerBottomY = 0.015 * H;
-
-      // Score header banner (Page 1 of each student only, mirrors exportAnnotatedPdf)
-      if (fbState.showScore && isFirstForStudent && (item.submissionData || item.pageData.needs_human_review)) {
-        const scoreFontSize = Math.max(10, Math.min(15, W * 0.024));
-        let bannerText = '';
-        if (item.submissionData && item.submissionData.total_score !== undefined) {
-          const totalScore = formatScoreNum(item.submissionData.total_score);
-          const maxScore = formatScoreNum(item.submissionData.max_score);
-          bannerText = maxScore ? `Score: ${totalScore} / ${maxScore}` : `Score: ${totalScore}`;
-        }
-        if (item.pageData.needs_human_review) {
-          bannerText = bannerText ? `${bannerText}  [Review flagged]` : 'Review flagged';
-        }
-        if (bannerText) {
-          ctx.save();
-          ctx.font = `700 ${scoreFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-          const padX = 7;
-          const padY = 5;
-          const bw = ctx.measureText(bannerText).width + padX * 2;
-          const bh = scoreFontSize + padY * 2;
-          const bx = 0.02 * W;
-          const by = 0.015 * H;
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-          ctx.fillRect(bx, by, bw, bh);
-          ctx.strokeStyle = 'rgba(30, 41, 59, 0.9)';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(bx, by, bw, bh);
-          ctx.fillStyle = item.pageData.needs_human_review ? '#b45309' : '#111827';
-          ctx.textBaseline = 'top';
-          ctx.fillText(bannerText, bx + padX, by + padY);
-          ctx.restore();
-          scoreBannerDrawn = true;
-          scoreBannerBottomY = by + bh;
-        }
-      }
-
-      // Optional triage sticker on Page 1 of each student only (upper-left below score banner, vector pill fallback)
-      if (fbState.stampTriage && isFirstForStudent) {
-        const tier = getTriageTierForItem(item);
-        if (tier) {
-          const stickerImg = await loadTriageImage(tier);
-          const marginX = 0.02 * W;
-          const stickerY = scoreBannerDrawn ? scoreBannerBottomY + 8 : 0.015 * H;
-          if (stickerImg) {
-            const size = Math.max(54, Math.min(108, W * 0.13));
-            ctx.drawImage(stickerImg, marginX, stickerY, size, size);
-          } else {
-            ctx.save();
-            const fSize = Math.max(10, Math.min(13, W * 0.018));
-            ctx.font = `700 ${fSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-            const lbl = tier.shortLabel;
-            const pw = ctx.measureText(lbl).width + 16;
-            const ph = fSize + 10;
-            const px = marginX;
-            const py = stickerY;
-            ctx.fillStyle = tier.bg;
-            ctx.strokeStyle = tier.color;
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.roundRect ? ctx.roundRect(px, py, pw, ph, ph / 2) : ctx.rect(px, py, pw, ph);
-            ctx.fill();
-            ctx.stroke();
-            ctx.fillStyle = tier.color;
-            ctx.textBaseline = 'middle';
-            ctx.fillText(lbl, px + 8, py + ph / 2 + 0.5);
-            ctx.restore();
-          }
-        }
-      }
-
-      // Draw every annotation rectangle, badge, and feedback note directly on canvas (~40% larger for readability)
-      const badgeSize = Math.max(11, Math.min(17, W * 0.026));
-      const noteSize = Math.max(10.5, Math.min(15.5, W * 0.0225));
-
-      for (const { ann, style } of visible) {
-        const x1 = clamp01(ann.u1) * W;
-        const y1 = clamp01(ann.v1) * H;
-        const x2 = clamp01(ann.u2) * W;
-        const y2 = clamp01(ann.v2) * H;
-        const rw = Math.max(4, x2 - x1);
-        const rh = Math.max(4, y2 - y1);
-
-        ctx.save();
-        ctx.fillStyle = toCssRgba(style.pdfFill, style.pdfOpacity ?? 0.22);
-        ctx.fillRect(x1, y1, rw, rh);
-        ctx.strokeStyle = toCssRgba(style.pdfStroke, 0.92);
-        ctx.lineWidth = Math.max(1.5, W * 0.003);
-        ctx.strokeRect(x1, y1, rw, rh);
-        ctx.restore();
-
-        if (fbState.showBadges && (style.iconType !== 'prompt' || style.badgeText)) {
-          const pillV = ann.v1 > 0.03 ? ann.v1 - (badgeSize + 6) / H : ann.v2 + 0.005;
-          drawCanvasPill(ann.u1, pillV, style.badgeText, style.pdfStroke, [1, 1, 1], badgeSize, style.iconType);
-        }
-
-        if (fbState.showNotes && shouldDisplayAnnotationNote(ann, style)) {
-          const rawNote = String(ann.noteText).trim();
-          const clipped = rawNote.length > 72 ? `${rawNote.slice(0, 69)}...` : rawNote;
-          if (clipped) {
-            ctx.save();
-            ctx.font = `500 ${noteSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-            const nw = Math.min(W - 8, ctx.measureText(clipped).width + 12);
-            const nh = noteSize + 8;
-            const nx = Math.max(4, Math.min(W - nw - 4, ann.u1 * W));
-            const ny = Math.max(4, Math.min(H - nh - 4, ann.v2 * H + 4));
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
-            ctx.fillRect(nx, ny, nw, nh);
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.9)';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(nx, ny, nw, nh);
-            ctx.fillStyle = '#1e293b';
-            ctx.textBaseline = 'top';
-            ctx.fillText(clipped, nx + 6, ny + 4, nw - 12);
-            ctx.restore();
-          }
-        }
-      }
-
-      // v39 memory safety: convert canvas to compact JPEG blob URL and release backing store immediately.
-      const blobUrl = await new Promise((resolve) => {
-        if (typeof canvas.toBlob === 'function') {
-          canvas.toBlob((blob) => resolve(blob ? URL.createObjectURL(blob) : null), 'image/jpeg', 0.85);
-        } else {
-          resolve(null);
-        }
-      });
-      if (blobUrl) {
-        fbPreviewBlobUrls.push(blobUrl);
-        const img = document.createElement('img');
-        img.src = blobUrl;
-        img.alt = `${item.pageId} preview`;
-        img.className = 'fb-thumb-img';
-        img.style.width = '100%';
-        img.style.height = 'auto';
-        img.style.display = 'block';
-        canvas.width = 0;
-        canvas.height = 0;
-        stage.appendChild(img);
-      } else {
-        stage.appendChild(canvas);
-      }
-      card.appendChild(stage);
+      const card = await renderAnnotatedPreviewThumbCard(item, token, firstPageIds, toCssRgba);
+      if (!card || token !== fbState.renderToken) return;
       els.fbCanvasStage.appendChild(card);
     }
     setupFbInfiniteScroll(chunks);
   } catch (err) {
     showInlineError(els.fbError, `Preview failed: ${err.message}`);
   }
+}
+
+export async function renderAnnotatedPreviewThumbCard(item, token, firstPageIds, toCssRgba) {
+  const visible = getVisibleAnnotations(item.pageData);
+  const page = await fbState.pdfDoc.getPage(item.originalPageNumber);
+  if (token !== fbState.renderToken) return null;
+
+  const baseViewport = page.getViewport({ scale: 1 });
+  const renderTargetWidth = 860;
+  const scale = Math.min(2.5, renderTargetWidth / baseViewport.width);
+  const viewport = page.getViewport({ scale });
+
+  const card = document.createElement('div');
+  card.className = 'fb-chunk-thumb-card';
+  const head = document.createElement('div');
+  head.className = 'fb-chunk-thumb-head';
+  head.textContent = `${item.pageId} (p.${item.originalPageNumber}) · ${visible.length}`;
+  card.appendChild(head);
+
+  const stage = document.createElement('div');
+  stage.className = 'fb-chunk-thumb-stage';
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'preview-canvas';
+  const W = Math.max(1, Math.round(viewport.width));
+  const H = Math.max(1, Math.round(viewport.height));
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  if (token !== fbState.renderToken) return null;
+
+  // Draw crisp inline score badges (matches exportAnnotatedPdf)
+  const badgeFontSize = Math.max(11, Math.min(18, W * 0.025));
+  const noteSize = Math.max(9, Math.min(12, W * 0.017));
+
+  const drawBadge = (px, py, bgCss, fgCss, iconType, textStr, iconColor) => {
+    ctx.save();
+    ctx.font = `700 ${badgeFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    const safeText = String(textStr ?? '').trim();
+    const padX = Math.max(5, badgeFontSize * 0.42);
+    const padY = Math.max(3, badgeFontSize * 0.28);
+    const iconSize = Math.max(9, badgeFontSize * 0.85);
+    const gap = safeText ? Math.max(4, badgeFontSize * 0.28) : 0;
+    const textW = safeText ? ctx.measureText(safeText).width : 0;
+    const pillW = padX * 2 + iconSize + gap + textW;
+    const pillH = Math.max(badgeFontSize + padY * 2, iconSize + padY * 2);
+
+    ctx.fillStyle = bgCss;
+    ctx.fillRect(px, py, pillW, pillH);
+    ctx.strokeStyle = fgCss;
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(px, py, pillW, pillH);
+
+    const cx = px + padX + iconSize / 2;
+    const cy = py + pillH / 2;
+    const r = iconSize * 0.44;
+    ctx.strokeStyle = iconColor;
+    ctx.lineWidth = Math.max(1.8, iconSize * 0.16);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (iconType === 'check') {
+      ctx.moveTo(cx - r * 0.85, cy + r * 0.05);
+      ctx.lineTo(cx - r * 0.2, cy + r * 0.72);
+      ctx.lineTo(cx + r * 0.88, cy - r * 0.68);
+    } else if (iconType === 'x') {
+      ctx.moveTo(cx - r * 0.7, cy - r * 0.7);
+      ctx.lineTo(cx + r * 0.7, cy + r * 0.7);
+      ctx.moveTo(cx + r * 0.7, cy - r * 0.7);
+      ctx.lineTo(cx - r * 0.7, cy + r * 0.7);
+    } else if (iconType === 'prompt') {
+      ctx.moveTo(cx - r * 0.75, cy);
+      ctx.lineTo(cx + r * 0.75, cy);
+    } else {
+      ctx.arc(cx, cy, r * 0.8, 0, Math.PI * 2);
+    }
+    ctx.stroke();
+
+    if (safeText) {
+      ctx.fillStyle = fgCss;
+      ctx.textBaseline = 'top';
+      ctx.fillText(safeText, px + padX + iconSize + gap, py + padY);
+    }
+    ctx.restore();
+  };
+
+  const isFirstForStudent = isFirstPageOfStudent(item, firstPageIds);
+  let scoreBannerDrawn = false;
+  let scoreBannerBottomY = 0.015 * H;
+
+  // Score header banner (Page 1 of each student only)
+  if (fbState.showScore && isFirstForStudent && (item.submissionData || item.pageData.needs_human_review)) {
+    const scoreFontSize = Math.max(10, Math.min(15, W * 0.024));
+    let bannerText = '';
+    if (item.submissionData && item.submissionData.total_score !== undefined) {
+      const totalScore = formatScoreNum(item.submissionData.total_score);
+      const maxScore = formatScoreNum(item.submissionData.max_score);
+      bannerText = maxScore ? `Score: ${totalScore} / ${maxScore}` : `Score: ${totalScore}`;
+    }
+    if (item.pageData.needs_human_review) {
+      bannerText = bannerText ? `${bannerText}  [Review flagged]` : 'Review flagged';
+    }
+    if (bannerText) {
+      ctx.save();
+      ctx.font = `700 ${scoreFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+      const padX = 7;
+      const padY = 5;
+      const bw = ctx.measureText(bannerText).width + padX * 2;
+      const bh = scoreFontSize + padY * 2;
+      const bx = 0.02 * W;
+      const by = 0.015 * H;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = 'rgba(30, 41, 59, 0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(bx, by, bw, bh);
+      ctx.fillStyle = item.pageData.needs_human_review ? '#b45309' : '#111827';
+      ctx.textBaseline = 'top';
+      ctx.fillText(bannerText, bx + padX, by + padY);
+      ctx.restore();
+      scoreBannerDrawn = true;
+      scoreBannerBottomY = by + bh;
+    }
+  }
+
+  // Optional triage sticker on Page 1 of each student only (upper-left below score banner)
+  if (fbState.stampTriage && isFirstForStudent) {
+    const tier = getTriageTierForItem(item);
+    if (tier) {
+      const stickerImg = await loadTriageImage(tier);
+      const marginX = 0.02 * W;
+      const stickerY = scoreBannerDrawn ? scoreBannerBottomY + 8 : 0.015 * H;
+      if (stickerImg) {
+        const size = Math.max(54, Math.min(108, W * 0.13));
+        ctx.drawImage(stickerImg, marginX, stickerY, size, size);
+      } else {
+        ctx.save();
+        const fSize = Math.max(10, Math.min(13, W * 0.018));
+        ctx.font = `700 ${fSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        const lbl = tier.shortLabel;
+        const pw = ctx.measureText(lbl).width + 16;
+        const ph = fSize + 10;
+        const px = marginX;
+        const py = stickerY;
+        ctx.fillStyle = tier.bg;
+        ctx.strokeStyle = tier.color;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(px, py, pw, ph, ph / 2) : ctx.rect(px, py, pw, ph);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = tier.color;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, px + 8, py + ph / 2 + 0.5);
+        ctx.restore();
+      }
+    }
+  }
+
+  // Problem annotation boxes, badges & notes
+  for (const ann of visible) {
+    const style = getAnnotationStyle(ann);
+    const x1 = ann.u1 * W;
+    const y1 = ann.v1 * H;
+    const x2 = ann.u2 * W;
+    const y2 = ann.v2 * H;
+    const bw = Math.max(2, x2 - x1);
+    const bh = Math.max(2, y2 - y1);
+
+    ctx.save();
+    ctx.fillStyle = toCssRgba(style.pdfFill, style.pdfOpacity ?? 0.08);
+    ctx.fillRect(x1, y1, bw, bh);
+    ctx.strokeStyle = style.stroke || toCssRgba(style.pdfStroke, 0.9);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x1, y1, bw, bh);
+    ctx.restore();
+
+    if (fbState.showBadges) {
+      const bx = Math.max(4, Math.min(W - 40, x1));
+      const by = Math.max(4, y1 - badgeFontSize - 9);
+      drawBadge(bx, by, 'rgba(255,255,255,0.96)', style.stroke || '#0f172a', style.iconType, style.badgeText, style.stroke || '#0f172a');
+    }
+
+    if (fbState.showNotes && shouldDisplayAnnotationNote(ann, style)) {
+      const rawNote = String(ann.noteText).trim();
+      const clipped = rawNote.length > 72 ? `${rawNote.slice(0, 69)}...` : rawNote;
+      if (clipped) {
+        ctx.save();
+        ctx.font = `500 ${noteSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+        const nw = Math.min(W - 8, ctx.measureText(clipped).width + 12);
+        const nh = noteSize + 8;
+        const nx = Math.max(4, Math.min(W - nw - 4, ann.u1 * W));
+        const ny = Math.max(4, Math.min(H - nh - 4, ann.v2 * H + 4));
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+        ctx.fillRect(nx, ny, nw, nh);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.9)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(nx, ny, nw, nh);
+        ctx.fillStyle = '#1e293b';
+        ctx.textBaseline = 'top';
+        ctx.fillText(clipped, nx + 6, ny + 4, nw - 12);
+        ctx.restore();
+      }
+    }
+  }
+
+  // Convert canvas to compact JPEG blob URL and release backing store immediately.
+  const blobUrl = await new Promise((resolve) => {
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => resolve(blob ? URL.createObjectURL(blob) : null), 'image/jpeg', 0.85);
+    } else {
+      resolve(null);
+    }
+  });
+  if (blobUrl) {
+    fbPreviewBlobUrls.push(blobUrl);
+    const img = document.createElement('img');
+    img.src = blobUrl;
+    img.alt = `${item.pageId} preview`;
+    img.className = 'fb-thumb-img';
+    img.style.width = '100%';
+    img.style.height = 'auto';
+    img.style.display = 'block';
+    canvas.width = 0;
+    canvas.height = 0;
+    stage.appendChild(img);
+  } else {
+    stage.appendChild(canvas);
+  }
+  card.appendChild(stage);
+  return card;
 }
 
 const fbPreviewBlobUrls = [];
@@ -776,6 +758,13 @@ function setupFbInfiniteScroll(chunks) {
 
 async function appendNextStudentPreview(chunk, totalStudents) {
   if (!chunk || !els.fbCanvasStage || !fbState.pdfDoc) return;
+  const token = fbState.renderToken;
+  const toCssRgba = (rgbArr, alpha = 1) => {
+    const r = Math.round((rgbArr?.[0] ?? 0) * 255);
+    const g = Math.round((rgbArr?.[1] ?? 0) * 255);
+    const b = Math.round((rgbArr?.[2] ?? 0) * 255);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  };
   const header = document.createElement('div');
   header.className = 'fb-student-divider';
   const chunkSub = fbState.submissionsById.get(chunk.id) || chunk.pages.find((p) => p.submissionData)?.submissionData || null;
@@ -787,43 +776,9 @@ async function appendNextStudentPreview(chunk, totalStudents) {
 
   const firstPageIds = computeFirstPageIds(fbState.matchedPages);
   for (const item of chunk.pages) {
-    const pdfPage = await fbState.pdfDoc.getPage(item.originalPageNumber);
-    const baseVp = pdfPage.getViewport({ scale: 1 });
-    const scale = Math.min(1.15, Math.max(0.45, 360 / Math.max(1, baseVp.width)));
-    const vp = pdfPage.getViewport({ scale });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(vp.width);
-    canvas.height = Math.round(vp.height);
-    const ctx = canvas.getContext('2d');
-    await pdfPage.render({ canvasContext: ctx, viewport: vp }).promise;
-
-    const blobUrl = await new Promise((resolve) => {
-      if (typeof canvas.toBlob === 'function') {
-        canvas.toBlob((blob) => resolve(blob ? URL.createObjectURL(blob) : null), 'image/jpeg', 0.85);
-      } else {
-        resolve(null);
-      }
-    });
-    const card = document.createElement('div');
-    card.className = 'fb-thumb-card';
-    const meta = document.createElement('div');
-    meta.className = 'fb-thumb-meta';
-    meta.textContent = `${item.pageId}${isFirstPageOfStudent(item, firstPageIds) ? ' · Page 1' : ''}`;
-    card.appendChild(meta);
-    if (blobUrl) {
-      fbPreviewBlobUrls.push(blobUrl);
-      const img = document.createElement('img');
-      img.src = blobUrl;
-      img.alt = `${item.pageId} preview`;
-      img.style.width = '100%';
-      img.style.height = 'auto';
-      img.style.display = 'block';
-      canvas.width = 0;
-      canvas.height = 0;
-      card.appendChild(img);
-    } else {
-      card.appendChild(canvas);
-    }
+    if (token !== fbState.renderToken) return;
+    const card = await renderAnnotatedPreviewThumbCard(item, token, firstPageIds, toCssRgba);
+    if (!card || token !== fbState.renderToken) return;
     els.fbCanvasStage.appendChild(card);
   }
   updateFbScrollBar(Math.min(totalStudents, fbState.previewIndex + 1), totalStudents);

@@ -575,7 +575,12 @@ export function bindEvents() {
 }
 
 
-hooks.onNameMatchChanged = updateSummaryControls;
+hooks.onNameMatchChanged = () => {
+  updateSummaryControls();
+  if (sumState.lastSummary) {
+    renderClassSummary(sumState.lastSummary);
+  }
+};
 hooks.onReviewStateSaved = updateRcButtons;
 hooks.switchTab = switchTab;
 hooks.updateLiveControls = updateLiveControls;

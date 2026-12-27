@@ -6,7 +6,6 @@ export const teacherPrefsState = { current: loadTeacherPrefs() };
 
 
 export const hooks = {
-  switchTab: null,
   syncNextStep: null,
   onNameMatchChanged: null,
   onReviewStateSaved: null,
