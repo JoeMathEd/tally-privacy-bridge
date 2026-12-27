@@ -376,6 +376,8 @@ export const els = {
   gradeAllProgressPercent: (typeof document !== 'undefined' ? document.getElementById('grade-all-progress-percent') : null),
   gradeAllProgressTrack: (typeof document !== 'undefined' ? document.getElementById('grade-all-progress-track') : null),
   gradeAllProgressFill: (typeof document !== 'undefined' ? document.getElementById('grade-all-progress-fill') : null),
+  gradeAllBarTitle: (typeof document !== 'undefined' ? document.getElementById('grade-all-bar-title') : null),
+  gradeAllBarHint: (typeof document !== 'undefined' ? document.getElementById('grade-all-bar-hint') : null),
   rubricGoStep3Btn: (typeof document !== 'undefined' ? document.getElementById('rubric-go-step3-btn') : null),
   rcProblemExpectedBar: (typeof document !== 'undefined' ? document.getElementById('rc-problem-expected-bar') : null),
   rcProblemExpectedMath: (typeof document !== 'undefined' ? document.getElementById('rc-problem-expected-math') : null),

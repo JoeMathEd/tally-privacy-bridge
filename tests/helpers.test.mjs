@@ -1087,3 +1087,32 @@ describe('v42.1 auto-collapse, Step 4 auto-populate & 5-student cluster copy gat
     assert.ok(html.includes('id="s2-prefs-details"'));
   });
 });
+
+describe('v42.2 Step 2 action bar stays visible when #s2-rubric-details collapses', () => {
+  it('places .grade-all-bar and #rubric-go-step3-btn outside </details> of #s2-rubric-details', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const detailsStart = html.indexOf('id="s2-rubric-details"');
+    assert.ok(detailsStart !== -1, 'Expected #s2-rubric-details');
+    let depth = 1;
+    let pos = html.indexOf('>', detailsStart) + 1;
+    let detailsEnd = -1;
+    while (depth > 0 && pos < html.length) {
+      const nextOpen = html.indexOf('<details', pos);
+      const nextClose = html.indexOf('</details>', pos);
+      if (nextClose === -1) break;
+      if (nextOpen !== -1 && nextOpen < nextClose) {
+        depth += 1;
+        pos = nextOpen + 8;
+      } else {
+        depth -= 1;
+        if (depth === 0) detailsEnd = nextClose;
+        pos = nextClose + 10;
+      }
+    }
+    assert.ok(detailsEnd !== -1, 'Expected matching closing </details> for #s2-rubric-details');
+    const goStep3Idx = html.indexOf('id="rubric-go-step3-btn"');
+    const gradeAllTitleIdx = html.indexOf('id="grade-all-bar-title"');
+    assert.ok(goStep3Idx > detailsEnd, '#rubric-go-step3-btn must live outside #s2-rubric-details');
+    assert.ok(gradeAllTitleIdx > detailsEnd, '#grade-all-bar-title must live outside #s2-rubric-details');
+  });
+});

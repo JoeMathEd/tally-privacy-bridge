@@ -596,11 +596,14 @@
           <p id="rubric-error" class="inline-error hidden" role="alert"></p>
         </div>
 
-        <!-- One prominent primary CTA right below the Rubric Editor -->
-        <div class="grade-all-bar">
+          </div>
+        </details>
+
+        <!-- One prominent primary CTA kept visible even when #s2-rubric-details collapses -->
+        <div class="grade-all-bar" style="margin-top: 12px;">
           <div>
-            <strong>Ready to grade?</strong>
-            <p class="hint">Runs zero-AI grading, then automatically groups any open-ended responses for review.</p>
+            <strong id="grade-all-bar-title">Ready to grade?</strong>
+            <p id="grade-all-bar-hint" class="hint">Runs zero-AI grading, then automatically groups any open-ended responses for review.</p>
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
             <button id="rc-run-cluster-btn" class="btn btn-secondary btn-lg" type="button" disabled>
@@ -623,8 +626,6 @@
             <div id="grade-all-progress-fill" class="progress-fill"></div>
           </div>
         </div>
-          </div>
-        </details>
       </section>
 
       <section id="s2-grade-card" class="card">

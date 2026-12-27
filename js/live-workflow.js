@@ -229,8 +229,28 @@ export function updateLiveControls() {
     els.rcEmptyClusterBtn.disabled = !canCluster;
     els.rcEmptyClusterBtn.textContent = liveState.isClustering ? 'Grouping…' : 'Group Similar Answers →';
   }
+  const hasGraded = Boolean(rcState.feedbackData || fbState.feedbackData);
   els.rubricGradeAllBtn.disabled = !hasOcr || !hasRubric || busy;
-  els.rubricGradeAllBtn.textContent = liveState.isGradingAll ? 'Grading…' : 'Grade All Pages →';
+  els.rubricGradeAllBtn.textContent = liveState.isGradingAll
+    ? 'Grading…'
+    : (hasGraded ? 'Re-grade All Pages' : 'Grade All Pages →');
+  els.rubricGradeAllBtn.classList.toggle('btn-primary', !hasGraded);
+  els.rubricGradeAllBtn.classList.toggle('btn-secondary', hasGraded);
+  if (els.rubricGoStep3Btn) {
+    els.rubricGoStep3Btn.classList.toggle('hidden', !hasGraded);
+    els.rubricGoStep3Btn.classList.toggle('btn-primary', hasGraded);
+    els.rubricGoStep3Btn.classList.toggle('btn-secondary', !hasGraded);
+  }
+  if (els.gradeAllBarTitle) {
+    els.gradeAllBarTitle.textContent = hasGraded
+      ? 'Grading complete — re-grade or continue to Step 3'
+      : 'Ready to grade?';
+  }
+  if (els.gradeAllBarHint) {
+    els.gradeAllBarHint.textContent = hasGraded
+      ? 'Adjust the rubric above to re-grade, review results below, or advance to Step 3.'
+      : 'Runs zero-AI grading, then automatically groups any open-ended responses for review.';
+  }
 
   if (hasRubric) {
     const count = liveState.rubric.problems.length;
