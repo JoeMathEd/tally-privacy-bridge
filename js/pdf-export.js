@@ -1,7 +1,9 @@
+import { DEFAULT_TRIAGE_TIERS, classifyTriageTier } from './triage.js';
 import { logModeEvent } from './mode-indicator.js';
 // TALLY Privacy Bridge v32 — Step 3 Apply Feedback & annotated PDF export.
 
 import {
+  teacherPrefsState,
   ASPECT_RATIO_WARN_THRESHOLD,
   GENERIC_CORRECT_NOTE_PATTERNS,
   NOISY_INTERMEDIATE_NOTE_PATTERNS,
@@ -589,6 +591,40 @@ export async function renderFbPreviewPage() {
         }
       }
 
+      // Optional triage sticker on Page 1 (top-right corner, vector pill fallback)
+      if (fbState.stampTriage && isStudentFirstPage(item)) {
+        const tier = getTriageTierForItem(item);
+        if (tier) {
+          const stickerImg = await loadTriageImage(tier);
+          const marginX = 0.025 * W;
+          const marginY = 0.015 * H;
+          if (stickerImg) {
+            const size = Math.max(54, Math.min(108, W * 0.13));
+            ctx.drawImage(stickerImg, W - size - marginX, marginY, size, size);
+          } else {
+            ctx.save();
+            const fSize = Math.max(10, Math.min(13, W * 0.018));
+            ctx.font = `700 ${fSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+            const lbl = tier.shortLabel;
+            const pw = ctx.measureText(lbl).width + 16;
+            const ph = fSize + 10;
+            const px = W - pw - marginX;
+            const py = marginY;
+            ctx.fillStyle = tier.bg;
+            ctx.strokeStyle = tier.color;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.roundRect ? ctx.roundRect(px, py, pw, ph, ph / 2) : ctx.rect(px, py, pw, ph);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = tier.color;
+            ctx.textBaseline = 'middle';
+            ctx.fillText(lbl, px + 8, py + ph / 2 + 0.5);
+            ctx.restore();
+          }
+        }
+      }
+
       // Draw every annotation rectangle, badge, and feedback note directly on canvas (~40% larger for readability)
       const badgeSize = Math.max(11, Math.min(17, W * 0.026));
       const noteSize = Math.max(10.5, Math.min(15.5, W * 0.0225));
@@ -875,6 +911,69 @@ export async function exportAnnotatedPdf() {
         }
       }
 
+      // Optional triage sticker on Page 1 (top-right corner, pdf-lib embedPng + vector pill fallback)
+      if (fbState.stampTriage && isStudentFirstPage(item)) {
+        const tier = getTriageTierForItem(item);
+        if (tier) {
+          let pngImg = embeddedTriagePngs.get(tier.key);
+          if (pngImg === undefined) {
+            const bytes = await loadTriageBytes(tier);
+            if (bytes) {
+              try {
+                pngImg = await pdfDoc.embedPng(bytes);
+              } catch {
+                pngImg = null;
+              }
+            } else {
+              pngImg = null;
+            }
+            embeddedTriagePngs.set(tier.key, pngImg);
+          }
+          const stickerPt = Math.max(46, Math.min(72, dispW * 0.11));
+          const su = Math.max(0.02, 1 - 0.025 - stickerPt / dispW);
+          const sv = 0.015;
+          if (pngImg) {
+            const sRect = visualRectToPdfRect(su, sv, su + stickerPt / dispW, sv + stickerPt / dispH, W, H, rot);
+            page.drawImage(pngImg, {
+              x: sRect.x,
+              y: sRect.y,
+              width: sRect.width,
+              height: sRect.height,
+              rotate: textRotate,
+            });
+          } else {
+            const safeLbl = toWinAnsiSafe(tier.shortLabel);
+            const fSize = Math.max(7.5, Math.min(9.5, dispW * 0.015));
+            const pw = fontBold.widthOfTextAtSize(safeLbl, fSize) + 12;
+            const ph = fSize + 8;
+            const pu = Math.max(0.02, 1 - 0.025 - pw / dispW);
+            const pRect = visualRectToPdfRect(pu, sv, pu + pw / dispW, sv + ph / dispH, W, H, rot);
+            const hexToRgb = (hex) => {
+              const h = hex.replace('#', '');
+              return rgb(parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255);
+            };
+            page.drawRectangle({
+              x: pRect.x,
+              y: pRect.y,
+              width: pRect.width,
+              height: pRect.height,
+              color: hexToRgb(tier.bg),
+              borderColor: hexToRgb(tier.color),
+              borderWidth: 1,
+            });
+            const tp = visualPointToPdfPoint(pu + 6 / dispW, sv + (ph - 4) / dispH, W, H, rot);
+            page.drawText(safeLbl, {
+              x: tp.x,
+              y: tp.y,
+              size: fSize,
+              font: fontBold,
+              color: hexToRgb(tier.color),
+              rotate: textRotate,
+            });
+          }
+        }
+      }
+
       // Stamp each annotation
       const visible = getVisibleAnnotations(item.pageData);
       const badgeSize = Math.max(9, Math.min(12, dispW * 0.0185));
@@ -1019,5 +1118,58 @@ export async function exportAnnotatedPdf() {
   } finally {
     fbState.isExporting = false;
     updateFbControls();
+  }
+}
+
+const triageImageCache = new Map(); // tierKey -> HTMLImageElement | null
+const triageBytesCache = new Map(); // tierKey -> ArrayBuffer | null
+
+function isStudentFirstPage(item) {
+  if (!item) return false;
+  const off = Number(item.pageOffset ?? item.pageData?.page_offset);
+  if (Number.isFinite(off) && off === 1) return true;
+  if (Number.isFinite(off) && off === 0) return true;
+  const pid = String(item.pageId ?? item.pageData?.page_id ?? '').trim();
+  return /-P1$/i.test(pid);
+}
+
+function getTriageTierForItem(item) {
+  const sub = item?.submissionData;
+  if (!sub || sub.total_score === undefined || sub.total_score === null) return null;
+  if (sub.max_score === undefined || sub.max_score === null || Number(sub.max_score) <= 0) return null;
+  const tierKey = classifyTriageTier(sub.total_score, sub.max_score, teacherPrefsState.current.triageCutoffs);
+  return DEFAULT_TRIAGE_TIERS[tierKey] || null;
+}
+
+async function loadTriageImage(tier) {
+  if (!tier || typeof Image === 'undefined') return null;
+  if (triageImageCache.has(tier.key)) return triageImageCache.get(tier.key);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('sticker load failed'));
+      el.src = tier.asset;
+    });
+    triageImageCache.set(tier.key, img);
+    return img;
+  } catch {
+    triageImageCache.set(tier.key, null);
+    return null;
+  }
+}
+
+async function loadTriageBytes(tier) {
+  if (!tier || typeof fetch !== 'function') return null;
+  if (triageBytesCache.has(tier.key)) return triageBytesCache.get(tier.key);
+  try {
+    const resp = await fetch(tier.asset);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const bytes = await resp.arrayBuffer();
+    triageBytesCache.set(tier.key, bytes);
+    return bytes;
+  } catch {
+    triageBytesCache.set(tier.key, null);
+    return null;
   }
 }

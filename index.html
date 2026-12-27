@@ -112,6 +112,39 @@
             <span id="rc-autosave-status" class="muted">Autosaves locally</span>
           </div>
         </div>
+
+        <div class="pref-section" aria-label="Grading style and triage preferences">
+          <div class="pref-head">
+            <strong>Grading Style &amp; Triage <span class="optional">(saved locally, no student data)</span></strong>
+            <button id="pref-reset-btn" class="btn btn-ghost btn-xs" type="button">Reset defaults</button>
+          </div>
+          <div class="pref-grid">
+            <div class="field">
+              <label for="pref-grading-style">Grading style preset</label>
+              <select id="pref-grading-style">
+                <option value="traditional">Traditional Step-Based Points</option>
+                <option value="discrete">Discrete Partial Credit (0 / 1 / half / full)</option>
+                <option value="mastery">Mastery / Standards-Based (4 levels)</option>
+                <option value="binary">Binary / Check-off (Not yet / Met)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="pref-cutoff-ready">Ready to Roll (%)</label>
+              <input id="pref-cutoff-ready" type="number" min="0" max="100" step="1" value="80" />
+            </div>
+            <div class="field">
+              <label for="pref-cutoff-almost">Almost There (%)</label>
+              <input id="pref-cutoff-almost" type="number" min="0" max="100" step="1" value="50" />
+            </div>
+          </div>
+          <div id="pref-mastery-row" class="pref-mastery-row hidden">
+            <span class="hint">Mastery labels:</span>
+            <input id="pref-mastery-0" type="text" maxlength="24" value="Beginning" aria-label="Mastery level 1 label" />
+            <input id="pref-mastery-1" type="text" maxlength="24" value="Approaching" aria-label="Mastery level 2 label" />
+            <input id="pref-mastery-2" type="text" maxlength="24" value="Proficient" aria-label="Mastery level 3 label" />
+            <input id="pref-mastery-3" type="text" maxlength="24" value="Exemplary" aria-label="Mastery level 4 label" />
+          </div>
+        </div>
       </div>
     </section>
 
@@ -692,6 +725,15 @@
             <input id="fb-opt-prompt" type="checkbox" />
             <span>Include PROMPT tags</span>
           </label>
+          <label class="checkbox-inline" for="fb-opt-triage">
+            <input id="fb-opt-triage" type="checkbox" checked />
+            <span>Stamp triage sticker on Page 1</span>
+          </label>
+        </div>
+        <div class="triage-preview-strip" aria-label="Triage sticker legend">
+          <span class="triage-preview-chip"><img src="./assets/tally/tally-triage-ready.png" alt="Ready to Roll sticker" width="28" height="28" /> Ready to Roll</span>
+          <span class="triage-preview-chip"><img src="./assets/tally/tally-triage-almost.png" alt="Almost There sticker" width="28" height="28" /> Almost There</span>
+          <span class="triage-preview-chip"><img src="./assets/tally/tally-triage-notyet.png" alt="Not Yet sticker" width="28" height="28" /> Not Yet</span>
         </div>
       </section>
 
@@ -806,6 +848,14 @@
       </section>
 
       <div id="sum-results" class="sum-results hidden">
+        <section id="sum-triage-card" class="card">
+          <div class="card-head-split">
+            <h3>Student Triage</h3>
+            <span id="sum-triage-cutoffs" class="hint">Ready ≥80% · Almost 50–79% · Not Yet &lt;50%</span>
+          </div>
+          <div id="sum-triage-grid" class="sum-triage-grid"></div>
+        </section>
+
         <section class="card">
           <h3>Overall Summary</h3>
           <div id="sum-kpi-strip" class="sum-kpi-grid"></div>

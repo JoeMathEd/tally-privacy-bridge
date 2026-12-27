@@ -3657,3 +3657,167 @@ body[data-execution-mode="ai"] .privacy-mode-topbar {
     animation: none;
   }
 }
+
+/* ========================================================================== */
+/* v35 TRIAGE STICKERS, STEP 4 3-BUCKET TRIAGE & GRADING STYLE PREFERENCES    */
+/* ========================================================================== */
+
+.pref-section {
+  margin-top: 0.9rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid #e2e8f0;
+}
+
+.pref-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.55rem;
+}
+
+.pref-head strong {
+  font-size: 0.82rem;
+  color: #0f172a;
+}
+
+.pref-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.8fr) repeat(2, minmax(110px, 0.7fr));
+  gap: 0.75rem;
+}
+
+.pref-mastery-row {
+  margin-top: 0.55rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.pref-mastery-row input {
+  width: 132px;
+  padding: 0.3rem 0.48rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 0.78rem;
+}
+
+.triage-preview-strip {
+  margin-top: 0.65rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.triage-preview-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem 0.2rem 0.25rem;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.triage-preview-chip img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.sum-triage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-top: 0.65rem;
+}
+
+.sum-triage-col {
+  border-radius: 12px;
+  padding: 0.85rem;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.sum-triage-col.is-ready {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+}
+
+.sum-triage-col.is-almost {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.sum-triage-col.is-notyet {
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
+.sum-triage-head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.sum-triage-sticker {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.sum-triage-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.sum-triage-info strong {
+  font-size: 0.96rem;
+  color: #0f172a;
+}
+
+.sum-triage-count {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.sum-triage-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.sum-triage-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.sum-triage-chip.is-named {
+  border-color: rgba(15, 118, 110, 0.32);
+  color: #0f766e;
+}
+
+@media (max-width: 820px) {
+  .pref-grid,
+  .sum-triage-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,3 +1,4 @@
+import { buildQuickScoreOptionsForStyle } from './triage.js';
 // TALLY Privacy Bridge v32 — Step 2 Review & Clusters (manual scoring & overrides).
 
 import {
@@ -343,7 +344,7 @@ export function renderRcClusters() {
 
     const pillRow = document.createElement('div');
     pillRow.className = 'quick-score-pills';
-    const quickVals = buildQuickScoreValues(inferredMax);
+    const quickOpts = buildQuickScoreOptionsForStyle(inferredMax, teacherPrefsState.current.gradingStyle, teacherPrefsState.current.masteryLabels);
 
     const syncScoredUI = () => {
       const rawVal = String(edit.points ?? '').trim();
@@ -358,12 +359,14 @@ export function renderRcClusters() {
       updateRcProgressUI();
     };
 
-    for (const val of quickVals) {
+    for (const opt of quickOpts) {
+      const val = opt.value;
       const pill = document.createElement('button');
       pill.type = 'button';
       pill.className = 'score-pill-btn';
       pill.dataset.val = String(val);
-      pill.textContent = formatQuickScoreLabel(val, inferredMax);
+      pill.textContent = opt.label;
+      if (opt.title) pill.title = opt.title;
       const isInitMatch = String(edit.points ?? '').trim() !== '' && Number.isFinite(Number(edit.points)) && Math.abs(Number(edit.points) - val) < 1e-9;
       if (isInitMatch) pill.classList.add('is-selected');
       pill.setAttribute('aria-pressed', isInitMatch ? 'true' : 'false');
@@ -499,12 +502,14 @@ export function renderRcClusters() {
         });
       };
 
-      for (const val of quickVals) {
+      for (const opt of quickOpts) {
+        const val = opt.value;
         const ovPill = document.createElement('button');
         ovPill.type = 'button';
         ovPill.className = 'score-pill-btn score-pill-btn--compact';
         ovPill.dataset.val = String(val);
-        ovPill.textContent = formatQuickScoreLabel(val, inferredMax);
+        ovPill.textContent = opt.label;
+        if (opt.title) ovPill.title = opt.title;
         const isInitMatch = String(ov.points ?? '').trim() !== '' && Number.isFinite(Number(ov.points)) && Math.abs(Number(ov.points) - val) < 1e-9;
         if (isInitMatch) ovPill.classList.add('is-selected');
         ovPill.setAttribute('aria-pressed', isInitMatch ? 'true' : 'false');

@@ -1,7 +1,9 @@
+import { saveTeacherPrefs, resetTeacherPrefs } from './js/triage.js';
 import { initModeIndicator } from './js/mode-indicator.js';
 // TALLY Privacy Bridge v32 — Thin ES module bootstrapper & tab router.
 
 import {
+  teacherPrefsState,
   API_KEY_SESSION_KEY,
   API_URL_STORAGE_KEY,
   LOCAL_PDFJS_PATH,
@@ -76,7 +78,7 @@ import {
   updateControls,
   updateStep3InputsVisibility,
 } from './js/redaction.js';
-import { bindSummaryEvents, renderSummaryBatchList, syncCurrentSessionToSummary, updateSummaryControls } from './js/summary.js';
+import { bindSummaryEvents, renderSummaryBatchList, renderClassSummary, syncCurrentSessionToSummary, updateSummaryControls } from './js/summary.js';
 import {
   addBlankRubricProblem,
   applyRawRubricJson,
@@ -577,7 +579,68 @@ hooks.onReviewStateSaved = updateRcButtons;
 hooks.switchTab = switchTab;
 hooks.updateLiveControls = updateLiveControls;
 
+
+function syncPrefsToDom() {
+  const p = teacherPrefsState.current;
+  if (els.prefGradingStyle) els.prefGradingStyle.value = p.gradingStyle;
+  if (els.prefCutoffReady) els.prefCutoffReady.value = String(p.triageCutoffs.ready);
+  if (els.prefCutoffAlmost) els.prefCutoffAlmost.value = String(p.triageCutoffs.almost);
+  if (els.prefMasteryRow) {
+    els.prefMasteryRow.classList.toggle('hidden', p.gradingStyle !== 'mastery');
+  }
+  [els.prefMastery0, els.prefMastery1, els.prefMastery2, els.prefMastery3].forEach((inp, i) => {
+    if (inp) inp.value = p.masteryLabels[i] ?? '';
+  });
+  if (els.fbOptTriage) els.fbOptTriage.checked = Boolean(fbState.stampTriage);
+}
+
+function bindTeacherPrefsEvents() {
+  syncPrefsToDom();
+  const persistAndRefresh = () => {
+    const next = {
+      gradingStyle: els.prefGradingStyle?.value || 'traditional',
+      masteryLabels: [
+        els.prefMastery0?.value || 'Beginning',
+        els.prefMastery1?.value || 'Approaching',
+        els.prefMastery2?.value || 'Proficient',
+        els.prefMastery3?.value || 'Exemplary',
+      ],
+      triageCutoffs: {
+        ready: Number(els.prefCutoffReady?.value ?? 80),
+        almost: Number(els.prefCutoffAlmost?.value ?? 50),
+      },
+      stampTriageSticker: Boolean(fbState.stampTriage),
+    };
+    teacherPrefsState.current = saveTeacherPrefs(next);
+    syncPrefsToDom();
+    if (rcState.problemsMap.size > 0) renderRcClusters();
+    if (fbState.pdfDoc && fbState.matchedPages.length > 0) renderFbPreviewPage();
+    if (sumState.lastSummary) renderClassSummary(sumState.lastSummary);
+  };
+
+  [els.prefGradingStyle, els.prefCutoffReady, els.prefCutoffAlmost, els.prefMastery0, els.prefMastery1, els.prefMastery2, els.prefMastery3].forEach((el) => {
+    if (el) el.addEventListener('change', persistAndRefresh);
+  });
+  if (els.fbOptTriage) {
+    els.fbOptTriage.addEventListener('change', () => {
+      fbState.stampTriage = Boolean(els.fbOptTriage.checked);
+      persistAndRefresh();
+    });
+  }
+  if (els.prefResetBtn) {
+    els.prefResetBtn.addEventListener('click', () => {
+      teacherPrefsState.current = resetTeacherPrefs();
+      fbState.stampTriage = teacherPrefsState.current.stampTriageSticker;
+      syncPrefsToDom();
+      if (rcState.problemsMap.size > 0) renderRcClusters();
+      if (fbState.pdfDoc && fbState.matchedPages.length > 0) renderFbPreviewPage();
+      if (sumState.lastSummary) renderClassSummary(sumState.lastSummary);
+    });
+  }
+}
+
 initModeIndicator();
+bindTeacherPrefsEvents();
 bindSummaryEvents();
 bindNameMatchEvents();
 initApiSettings();

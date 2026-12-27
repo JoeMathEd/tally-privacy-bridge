@@ -299,3 +299,75 @@ describe('Direct-type Match Names on student cards', () => {
     assert.equal(assigned.get('STU-0001'), 'Grace Hopper');
   });
 });
+
+import {
+  classifyTriageTier,
+  bucketStudentsByTriage,
+  buildQuickScoreOptionsForStyle,
+  getGradingStylePromptNote,
+} from '../js/triage.js';
+
+describe('Triage tiers & bucketing', () => {
+  it('classifies default cutoffs (80%+, 50-79%, <50%), custom cutoffs, and null/0 max safely', () => {
+    assert.equal(classifyTriageTier(8, 10), 'ready');
+    assert.equal(classifyTriageTier(10, 10), 'ready');
+    assert.equal(classifyTriageTier(7.9, 10), 'almost');
+    assert.equal(classifyTriageTier(5, 10), 'almost');
+    assert.equal(classifyTriageTier(4.9, 10), 'notyet');
+    assert.equal(classifyTriageTier(0, 10), 'notyet');
+
+    // Custom cutoffs
+    assert.equal(classifyTriageTier(85, null, { ready: 90, almost: 60 }), 'almost');
+    assert.equal(classifyTriageTier(92, null, { ready: 90, almost: 60 }), 'ready');
+    assert.equal(classifyTriageTier(55, null, { ready: 90, almost: 60 }), 'notyet');
+
+    // Null / zero max fallback
+    assert.equal(classifyTriageTier(null, 10), 'ungraded');
+    assert.equal(classifyTriageTier(5, 0), 'ungraded');
+    assert.equal(classifyTriageTier(NaN, 10), 'ungraded');
+  });
+
+  it('buckets students by triage tier, sorts descending by percent then ID, and tracks ungraded', () => {
+    const students = [
+      { submission_id: 'STU-0002', total_score: 6, max_score: 10 },
+      { submission_id: 'STU-0001', total_score: 9, max_score: 10 },
+      { submission_id: 'STU-0003', total_score: 3, max_score: 10 },
+      { submission_id: 'STU-0004', total_score: 9, max_score: 10 },
+      { submission_id: 'STU-0005', total_score: null, max_score: 10 },
+    ];
+    const buckets = bucketStudentsByTriage(students);
+    assert.equal(buckets.ready.length, 2);
+    assert.equal(buckets.ready[0].id, 'STU-0001');
+    assert.equal(buckets.ready[1].id, 'STU-0004');
+    assert.equal(buckets.almost.length, 1);
+    assert.equal(buckets.almost[0].id, 'STU-0002');
+    assert.equal(buckets.notyet.length, 1);
+    assert.equal(buckets.notyet[0].id, 'STU-0003');
+    assert.equal(buckets.ungraded.length, 1);
+    assert.equal(buckets.ungraded[0].id, 'STU-0005');
+  });
+});
+
+describe('Grading style quick-score presets', () => {
+  it('generates expected quick-score buttons for traditional, discrete, mastery, and binary presets', () => {
+    const trad1 = buildQuickScoreOptionsForStyle(1, 'traditional');
+    assert.deepEqual(trad1.map((o) => o.label), ['0', '1/2', '1']);
+
+    const trad3 = buildQuickScoreOptionsForStyle(3, 'traditional');
+    assert.deepEqual(trad3.map((o) => o.value), [0, 1, 2, 3]);
+
+    const disc = buildQuickScoreOptionsForStyle(4, 'discrete');
+    assert.deepEqual(disc.map((o) => o.value), [0, 1, 2, 4]);
+
+    const mastery = buildQuickScoreOptionsForStyle(4, 'mastery', ['Beg', 'App', 'Prof', 'Ex']);
+    assert.deepEqual(mastery.map((o) => o.label), ['Beg', 'App', 'Prof', 'Ex']);
+    assert.deepEqual(mastery.map((o) => o.value), [1, 2, 3, 4]);
+
+    const binary = buildQuickScoreOptionsForStyle(2, 'binary');
+    assert.deepEqual(binary.map((o) => o.value), [0, 2]);
+    assert.deepEqual(binary.map((o) => o.label), ['Not yet (0)', 'Met (2)']);
+
+    assert.equal(getGradingStylePromptNote('traditional'), '');
+    assert.ok(getGradingStylePromptNote('mastery', ['Beg', 'App', 'Prof', 'Ex']).includes('Beg / App / Prof / Ex'));
+  });
+});

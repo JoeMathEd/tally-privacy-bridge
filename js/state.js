@@ -1,4 +1,6 @@
+import { loadTeacherPrefs } from './triage.js';
 export const DEFAULT_ID_PREFIX = 'STU';
+export const teacherPrefsState = { current: loadTeacherPrefs() };
 // TALLY Privacy Bridge v32 — Shared constants, DOM refs (Node-safe), and state.
 // All student names & crops remain strictly in RAM; never persisted or uploaded.
 
@@ -224,6 +226,19 @@ export const els = {
   fbOptBadges: (typeof document !== 'undefined' ? document.getElementById('fb-opt-badges') : null),
   fbOptNotes: (typeof document !== 'undefined' ? document.getElementById('fb-opt-notes') : null),
   fbOptScore: (typeof document !== 'undefined' ? document.getElementById('fb-opt-score') : null),
+  fbOptTriage: (typeof document !== 'undefined' ? document.getElementById('fb-opt-triage') : null),
+  sumTriageCard: (typeof document !== 'undefined' ? document.getElementById('sum-triage-card') : null),
+  sumTriageGrid: (typeof document !== 'undefined' ? document.getElementById('sum-triage-grid') : null),
+  sumTriageCutoffs: (typeof document !== 'undefined' ? document.getElementById('sum-triage-cutoffs') : null),
+  prefGradingStyle: (typeof document !== 'undefined' ? document.getElementById('pref-grading-style') : null),
+  prefMasteryRow: (typeof document !== 'undefined' ? document.getElementById('pref-mastery-row') : null),
+  prefMastery0: (typeof document !== 'undefined' ? document.getElementById('pref-mastery-0') : null),
+  prefMastery1: (typeof document !== 'undefined' ? document.getElementById('pref-mastery-1') : null),
+  prefMastery2: (typeof document !== 'undefined' ? document.getElementById('pref-mastery-2') : null),
+  prefMastery3: (typeof document !== 'undefined' ? document.getElementById('pref-mastery-3') : null),
+  prefCutoffReady: (typeof document !== 'undefined' ? document.getElementById('pref-cutoff-ready') : null),
+  prefCutoffAlmost: (typeof document !== 'undefined' ? document.getElementById('pref-cutoff-almost') : null),
+  prefResetBtn: (typeof document !== 'undefined' ? document.getElementById('pref-reset-btn') : null),
   fbOptPrompt: (typeof document !== 'undefined' ? document.getElementById('fb-opt-prompt') : null),
 
   fbPrevPageBtn: (typeof document !== 'undefined' ? document.getElementById('fb-prev-page-btn') : null),

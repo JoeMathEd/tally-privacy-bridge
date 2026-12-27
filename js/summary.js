@@ -1,7 +1,8 @@
+import { DEFAULT_TRIAGE_TIERS, bucketStudentsByTriage, normalizeTriageCutoffs } from './triage.js';
 import { beginMode } from './mode-indicator.js';
 // TALLY Privacy Bridge v32 — Step 4 Class Summary (anonymized POST /summarize).
 
-import { els, fbState, rcState, sumState } from './state.js';
+import { els, fbState, rcState, sumState, teacherPrefsState } from './state.js';
 import {
   fmtPct,
   fmtStat,
@@ -784,6 +785,7 @@ export function renderSummaryHeatmap(summary, nameMap) {
 export function renderClassSummary(summary) {
   if (!els.sumResults) return;
   const nameMap = getLocalStudentNameMap();
+  renderSummaryTriage(summary, nameMap);
   renderSummaryKpis(summary);
   renderSummaryBatchCompare(summary);
   renderSummaryDistributions(summary);
@@ -899,3 +901,114 @@ export function bindSummaryEvents() {
 }
 
 export { formatTracksOverall, normalizeSummaryPayload } from './utils.js';
+
+function extractStudentsForTriage(summary) {
+  const maxPoss = Number(summary?.overall_summary?.total_score_stats?.max_possible ?? 0) || null;
+  const hm = summary?.grouping?.heatmap;
+  if (hm && Array.isArray(hm.student_ids) && hm.student_ids.length > 0) {
+    const totals = Array.isArray(hm.total_scores) ? hm.total_scores : [];
+    const probSums = Array.isArray(summary?.problem_summaries) ? summary.problem_summaries : [];
+    const maxByProb = new Map();
+    for (const ps of probSums) {
+      maxByProb.set(String(ps.problem_label ?? ps.label ?? ''), Number(ps.max_points ?? ps.points_max ?? 0) || 0);
+    }
+    return hm.student_ids.map((sid, idx) => {
+      let earned = totals[idx] !== undefined && totals[idx] !== null && Number.isFinite(Number(totals[idx]))
+        ? Number(totals[idx])
+        : null;
+      let maxPts = maxPoss;
+      if (earned === null && Array.isArray(hm.values?.[idx]) && Array.isArray(hm.problem_labels)) {
+        let sum = 0;
+        let denom = 0;
+        hm.values[idx].forEach((val, pIdx) => {
+          if (val !== null && val !== undefined && Number.isFinite(Number(val))) {
+            sum += Number(val);
+            denom += maxByProb.get(String(hm.problem_labels[pIdx] ?? '')) || 0;
+          }
+        });
+        if (denom > 0) {
+          earned = sum;
+          maxPts = denom;
+        }
+      }
+      return { submission_id: sid, total_score: earned, max_score: maxPts };
+    });
+  }
+
+  // Fallback to staged batch submissions
+  const out = [];
+  for (const b of sumState.batches || []) {
+    const subs = Array.isArray(b.feedback?.submissions) ? b.feedback.submissions : [];
+    for (const s of subs) {
+      out.push({
+        submission_id: s.submission_id ?? s.id,
+        total_score: s.total_score,
+        max_score: s.max_score ?? maxPoss,
+      });
+    }
+  }
+  return out;
+}
+
+export function renderSummaryTriage(summary, nameMap) {
+  if (!els.sumTriageGrid) return;
+  els.sumTriageGrid.innerHTML = '';
+  const cutoffs = normalizeTriageCutoffs(teacherPrefsState.current.triageCutoffs);
+  if (els.sumTriageCutoffs) {
+    els.sumTriageCutoffs.textContent = `Ready ≥${cutoffs.ready}% · Almost ${cutoffs.almost}–${Math.max(cutoffs.almost, cutoffs.ready - 1)}% · Not Yet <${cutoffs.almost}%`;
+  }
+  const students = extractStudentsForTriage(summary);
+  const buckets = bucketStudentsByTriage(students, cutoffs);
+  const totalGraded = buckets.ready.length + buckets.almost.length + buckets.notyet.length;
+
+  for (const tierKey of ['ready', 'almost', 'notyet']) {
+    const tier = DEFAULT_TRIAGE_TIERS[tierKey];
+    const list = buckets[tierKey];
+    const pct = totalGraded > 0 ? Math.round((list.length / totalGraded) * 100) : 0;
+
+    const col = document.createElement('div');
+    col.className = `sum-triage-col is-${tierKey}`;
+
+    const head = document.createElement('div');
+    head.className = 'sum-triage-head';
+
+    const img = document.createElement('img');
+    img.src = tier.asset;
+    img.alt = tier.label;
+    img.className = 'sum-triage-sticker';
+    img.width = 56;
+    img.height = 56;
+
+    const info = document.createElement('div');
+    info.className = 'sum-triage-info';
+    const title = document.createElement('strong');
+    title.textContent = tier.label;
+    const countLine = document.createElement('span');
+    countLine.className = 'sum-triage-count';
+    countLine.textContent = `${list.length} student${list.length === 1 ? '' : 's'} · ${pct}%`;
+    info.append(title, countLine);
+
+    head.append(img, info);
+    col.appendChild(head);
+
+    const chips = document.createElement('div');
+    chips.className = 'sum-triage-chips';
+    if (list.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'muted';
+      empty.textContent = 'None in this tier';
+      chips.appendChild(empty);
+    } else {
+      for (const st of list) {
+        const disp = formatStudentDisplayId(st.id, nameMap);
+        const chip = document.createElement('span');
+        chip.className = `sum-triage-chip${disp.hasLocalName ? ' is-named' : ''}`;
+        chip.textContent = st.pct !== null ? `${disp.text} (${Math.round(st.pct)}%)` : disp.text;
+        if (disp.hasLocalName) chip.title = `Anonymous ID: ${disp.subId}`;
+        chips.appendChild(chip);
+      }
+    }
+    col.appendChild(chips);
+    els.sumTriageGrid.appendChild(col);
+  }
+}

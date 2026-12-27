@@ -1,3 +1,4 @@
+import { getGradingStylePromptNote } from './triage.js';
 import { beginMode } from './mode-indicator.js';
 // TALLY Privacy Bridge v32 — Live Cloud Run workflow (/ocr-page, /regrade, /cluster, /generate-rubric).
 
@@ -1340,6 +1341,13 @@ export async function callGenerateRubricJson({
   }
   if (!payload.prompt_text) {
     throw new Error('Could not find problem text to send to /generate-rubric.');
+  }
+  const styleNote = getGradingStylePromptNote(
+    teacherPrefsState.current.gradingStyle,
+    teacherPrefsState.current.masteryLabels,
+  );
+  if (styleNote) {
+    payload.prompt_text = `${payload.prompt_text}\n\n${styleNote}`;
   }
 
   const endMode = beginMode('ai', 'Drafting rubric from anonymized prompt');
