@@ -371,3 +371,23 @@ describe('Grading style quick-score presets', () => {
     assert.ok(getGradingStylePromptNote('mastery', ['Beg', 'App', 'Prof', 'Ex']).includes('Beg / App / Prof / Ex'));
   });
 });
+
+import { teacherPrefsState } from '../js/state.js';
+
+describe('teacherPrefsState & rubric prompt-note integration', () => {
+  it('exposes valid default teacherPrefsState and generates safe prompt notes', () => {
+    assert.ok(teacherPrefsState && teacherPrefsState.current);
+    assert.equal(typeof teacherPrefsState.current.gradingStyle, 'string');
+    assert.ok(Array.isArray(teacherPrefsState.current.masteryLabels));
+    assert.equal(teacherPrefsState.current.masteryLabels.length, 4);
+    assert.ok(teacherPrefsState.current.triageCutoffs);
+    assert.equal(typeof teacherPrefsState.current.triageCutoffs.ready, 'number');
+    assert.equal(typeof teacherPrefsState.current.triageCutoffs.almost, 'number');
+
+    const note = getGradingStylePromptNote(
+      teacherPrefsState.current.gradingStyle,
+      teacherPrefsState.current.masteryLabels,
+    );
+    assert.equal(typeof note, 'string');
+  });
+});

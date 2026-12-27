@@ -1,4 +1,5 @@
-import { buildQuickScoreOptionsForStyle } from './triage.js';
+import {
+  buildQuickScoreOptionsForStyle } from './triage.js';
 // TALLY Privacy Bridge v32 — Step 2 Review & Clusters (manual scoring & overrides).
 
 import {
@@ -8,6 +9,7 @@ import {
   liveState,
   rcState,
   state,
+  teacherPrefsState,
 } from './state.js';
 import {
   formatQuickScoreLabel,

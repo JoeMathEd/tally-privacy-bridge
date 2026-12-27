@@ -1,8 +1,9 @@
+// TALLY Privacy Bridge v35.1 — Live Cloud Run workflow (/ocr-page, /regrade, /cluster, /generate-rubric).
+
 import { getGradingStylePromptNote } from './triage.js';
 import { beginMode } from './mode-indicator.js';
-// TALLY Privacy Bridge v32 — Live Cloud Run workflow (/ocr-page, /regrade, /cluster, /generate-rubric).
-
 import {
+  teacherPrefsState,
   API_URL_STORAGE_KEY,
   BLANK_PDF_MAX_HEIGHT,
   EXPORT_DPI,

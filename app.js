@@ -1,4 +1,6 @@
-import { saveTeacherPrefs, resetTeacherPrefs } from './js/triage.js';
+import {
+  saveTeacherPrefs,
+  resetTeacherPrefs } from './js/triage.js';
 import { initModeIndicator } from './js/mode-indicator.js';
 // TALLY Privacy Bridge v32 — Thin ES module bootstrapper & tab router.
 
@@ -16,6 +18,7 @@ import {
   rcState,
   state,
   tallyMountState,
+  sumState,
 } from './js/state.js';
 import {
   getClusterEditKey,
