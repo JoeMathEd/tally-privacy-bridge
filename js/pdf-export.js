@@ -528,7 +528,7 @@ export async function renderAnnotatedPreviewThumbCard(item, token, firstPageIds,
       ctx.moveTo(cx - r * 0.85, cy + r * 0.05);
       ctx.lineTo(cx - r * 0.2, cy + r * 0.72);
       ctx.lineTo(cx + r * 0.88, cy - r * 0.68);
-    } else if (iconType === 'x') {
+    } else if (iconType === 'x' || iconType === 'cross') {
       ctx.moveTo(cx - r * 0.7, cy - r * 0.7);
       ctx.lineTo(cx + r * 0.7, cy + r * 0.7);
       ctx.moveTo(cx + r * 0.7, cy - r * 0.7);
@@ -623,8 +623,7 @@ export async function renderAnnotatedPreviewThumbCard(item, token, firstPageIds,
   }
 
   // Problem annotation boxes, badges & notes
-  for (const ann of visible) {
-    const style = getAnnotationStyle(ann);
+  for (const { ann, style } of visible) {
     const x1 = ann.u1 * W;
     const y1 = ann.v1 * H;
     const x2 = ann.u2 * W;

@@ -812,3 +812,173 @@ describe('v41 safe anonymized snapshot (.zip)', () => {
     assert.match(corruptRes.error, /CRC-32|Corrupted/i);
   });
 });
+
+import {
+  buildMergedFeedbackJson,
+  shouldClearStaleReviewState,
+} from '../js/review.js';
+import { rcState } from '../js/state.js';
+
+describe('v41.1 multi-checkpoint rollup & stale review_state auto-clear', () => {
+  it('preserves backend totals and summary_text when 0 teacher edits were applied', () => {
+    const prevFb = rcState.feedbackData;
+    const prevProblems = rcState.problemsMap;
+    const prevEdits = rcState.clusterEdits;
+    const prevOv = rcState.studentOverrides;
+    try {
+      rcState.problemsMap = new Map();
+      rcState.clusterEdits = {};
+      rcState.studentOverrides = {};
+      rcState.feedbackData = {
+        submissions: [
+          {
+            submission_id: 'STU-5478',
+            total_score: 23.25,
+            max_score: 33,
+            summary_text: 'Backend CAS score: 23.25 / 33',
+          },
+        ],
+        pages: [
+          {
+            page_id: 'STU-5478-P1',
+            submission_id: 'STU-5478',
+            annotations: [
+              { problem_label: 'Problem 1', status: 'correct', points_earned: 1.5, points_possible: 1.5 },
+              { problem_label: 'Problem 1', status: 'correct', points_earned: 0.5, points_possible: 0.5 },
+              { problem_label: 'Problem 1', status: 'correct', points_earned: 1, points_possible: 1 },
+            ],
+          },
+        ],
+      };
+
+      const { merged, updatedAnnotations } = buildMergedFeedbackJson();
+      assert.equal(updatedAnnotations, 0);
+      assert.equal(merged.submissions[0].total_score, 23.25);
+      assert.equal(merged.submissions[0].max_score, 33);
+      assert.equal(merged.submissions[0].summary_text, 'Backend CAS score: 23.25 / 33');
+    } finally {
+      rcState.feedbackData = prevFb;
+      rcState.problemsMap = prevProblems;
+      rcState.clusterEdits = prevEdits;
+      rcState.studentOverrides = prevOv;
+    }
+  });
+
+  it('sums distinct checkpoints per problem (1.5+0.5+1 = 3.0/3.0) and ignores suppressed duplicates when teacher edits apply', () => {
+    const prevFb = rcState.feedbackData;
+    const prevProblems = rcState.problemsMap;
+    const prevEdits = rcState.clusterEdits;
+    const prevOv = rcState.studentOverrides;
+    try {
+      rcState.clusterEdits = { '2::c1': { points: '2', feedback: 'Good work' } };
+      rcState.studentOverrides = {};
+      rcState.problemsMap = new Map([
+        [
+          '2',
+          {
+            key: '2',
+            problem_label: 'Problem 2',
+            max_points: 2,
+            clusters: [{ cluster_id: 'c1', student_ids: ['STU-5478'] }],
+            assignments: [{ submission_id: 'STU-5478', cluster_id: 'c1' }],
+          },
+        ],
+      ]);
+      rcState.feedbackData = {
+        submissions: [
+          {
+            submission_id: 'STU-5478',
+            total_score: 0,
+            max_score: 5,
+            summary_text: '',
+          },
+        ],
+        pages: [
+          {
+            page_id: 'STU-5478-P1',
+            submission_id: 'STU-5478',
+            annotations: [
+              // Problem 1: 3 checkpoints = 3.0 / 3.0 (NOT Math.max = 1.5/1.5)
+              { problem_label: 'Problem 1', status: 'correct', points_earned: 1.5, points_possible: 1.5, checkpoint_id: 'p1_table' },
+              { problem_label: 'Problem 1', status: 'correct', points_earned: 0.5, points_possible: 0.5, checkpoint_id: 'p1_rate' },
+              { problem_label: 'Problem 1', status: 'correct', points_earned: 1, points_possible: 1, checkpoint_id: 'p1_eq' },
+              // Duplicate checkpoint_id should deduplicate cleanly
+              { problem_label: 'Problem 1', status: 'correct', points_earned: 1, points_possible: 1, checkpoint_id: 'p1_eq' },
+              // Suppressed duplicate should be ignored
+              { problem_label: 'Problem 1', status: 'note', _suppressed_duplicate: true, points_earned: 1, points_possible: 1 },
+              // Problem 2: edited by teacher cluster c1 -> 2 / 2
+              { problem_label: 'Problem 2', status: 'unverified', bbox: [0.1, 0.1, 0.3, 0.2] },
+            ],
+          },
+        ],
+      };
+
+      const { merged, updatedAnnotations } = buildMergedFeedbackJson();
+      assert.equal(updatedAnnotations, 1);
+      assert.equal(merged.submissions[0].total_score, 5);
+      assert.equal(merged.submissions[0].max_score, 5);
+      assert.match(merged.submissions[0].summary_text, /5 \/ 5/);
+      assert.match(merged.submissions[0].summary_text, /teacher cluster grades applied/);
+    } finally {
+      rcState.feedbackData = prevFb;
+      rcState.problemsMap = prevProblems;
+      rcState.clusterEdits = prevEdits;
+      rcState.studentOverrides = prevOv;
+    }
+  });
+
+  it('shouldClearStaleReviewState detects zero ID overlap and preserves matching-quiz state', () => {
+    const staleState = {
+      studentOverrides: {
+        '3::SUB-1127': { points: '', note: '' },
+        '3::SUB-2595': { points: '', note: '' },
+      },
+    };
+    assert.equal(shouldClearStaleReviewState(staleState, ['STU-5478', 'STU-8035']), true);
+    assert.equal(shouldClearStaleReviewState(staleState, ['SUB-1127', 'SUB-9999']), false);
+    assert.equal(shouldClearStaleReviewState({ studentOverrides: {} }, ['STU-5478']), false);
+    assert.equal(shouldClearStaleReviewState(staleState, []), false);
+  });
+});
+
+import { getVisibleAnnotations } from '../js/pdf-export.js';
+
+describe('v41.2 Step 3 preview annotation destructuring fix', () => {
+  it('getVisibleAnnotations returns { ann, style } entries matching exportAnnotatedPdf and renderAnnotatedPreviewThumbCard', () => {
+    const visible = getVisibleAnnotations({
+      annotations: [
+        {
+          problem_label: 'Problem 1',
+          status: 'correct',
+          points_earned: 1.5,
+          points_possible: 1.5,
+          bbox: { x_min: 0.1, y_min: 0.2, x_max: 0.4, y_max: 0.3 },
+          feedback_text: 'Nice work!',
+        },
+        {
+          problem_label: 'Problem 2',
+          status: 'error',
+          points_earned: 0,
+          points_possible: 2,
+          bbox: { x_min: 0.2, y_min: 0.5, x_max: 0.6, y_max: 0.6 },
+          feedback_text: 'Check signs.',
+        },
+      ],
+    });
+    assert.equal(visible.length, 2);
+    assert.equal(visible[0].ann.u1, 0.1);
+    assert.equal(visible[0].style.iconType, 'check');
+    assert.equal(visible[0].style.badgeText, '1.5/1.5');
+    assert.equal(visible[1].style.iconType, 'cross');
+    assert.equal(visible[1].style.badgeText, '0/2');
+
+    const src = readFileSync(new URL('../js/pdf-export.js', import.meta.url), 'utf8');
+    const previewStart = src.indexOf('export async function renderAnnotatedPreviewThumbCard');
+    const previewEnd = src.indexOf('function cleanupFbPreviewResources');
+    assert.ok(previewStart > -1 && previewEnd > previewStart);
+    const previewBody = src.slice(previewStart, previewEnd);
+    assert.ok(previewBody.includes('for (const { ann, style } of visible)'));
+    assert.equal(previewBody.includes('for (const ann of visible)'), false);
+    assert.ok(previewBody.includes("iconType === 'cross'"));
+  });
+});

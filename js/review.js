@@ -563,6 +563,7 @@ export function buildMergedFeedbackJson() {
   const copy = JSON.parse(JSON.stringify(sourceFeedback));
   const pages = Array.isArray(copy.pages) ? copy.pages : [];
   let updatedAnnotations = 0;
+  const updatedSubIds = new Set();
 
   const derivePageSubId = (page) => {
     const direct = String(page?.submission_id ?? '').trim();
@@ -636,6 +637,7 @@ export function buildMergedFeedbackJson() {
         ann.badge_label = '';
         ann._suppressed_duplicate = false;
         updatedAnnotations += 1;
+        updatedSubIds.add(subId);
       };
 
       const reviewCandidates = [];
@@ -713,12 +715,13 @@ export function buildMergedFeedbackJson() {
     const subId = String(sub?.submission_id ?? '').trim();
     if (!subId) continue;
 
-    const problemTotals = new Map();
-    let unlabeledTotal = 0;
-    let unlabeledMax = 0;
+    const seenCheckpoints = new Map(); // probKey::checkpointId -> { earned, max }
+    let total = 0;
+    let maxTotal = 0;
     let hasMax = false;
     let counted = 0;
     let hasReviewLeft = false;
+    let anonSeq = 0;
     for (const page of pages) {
       if (derivePageSubId(page) !== subId) continue;
       let pageReviewLeft = false;
@@ -732,21 +735,17 @@ export function buildMergedFeedbackJson() {
         const pm = Number.isFinite(pmRaw) && pmRaw > 0 ? pmRaw : null;
 
         const probKey = normalizeProblemLabelKey(ann?.problem_label ?? ann?.problem ?? '').toLowerCase();
-        if (probKey) {
-          if (hasEarned || pm !== null) {
-            const existing = problemTotals.get(probKey) || { earned: null, max: null };
+        const cpId = String(ann?.checkpoint_id ?? '').trim();
+        if (hasEarned || pm !== null) {
+          if (probKey && cpId) {
+            const dedupeKey = `${probKey}::${cpId}`;
+            const existing = seenCheckpoints.get(dedupeKey) || { earned: null, max: null };
             if (hasEarned && (existing.earned === null || pe > existing.earned)) existing.earned = pe;
             if (pm !== null && (existing.max === null || pm > existing.max)) existing.max = pm;
-            problemTotals.set(probKey, existing);
-          }
-        } else {
-          if (hasEarned) {
-            unlabeledTotal += pe;
-            counted += 1;
-          }
-          if (pm !== null) {
-            unlabeledMax += pm;
-            hasMax = true;
+            seenCheckpoints.set(dedupeKey, existing);
+          } else {
+            const seqKey = `${probKey || 'unlabeled'}::__seq_${anonSeq++}`;
+            seenCheckpoints.set(seqKey, { earned: hasEarned ? pe : null, max: pm });
           }
         }
 
@@ -760,9 +759,8 @@ export function buildMergedFeedbackJson() {
       if (page) page.needs_human_review = pageReviewLeft;
     }
 
-    let total = unlabeledTotal;
-    let maxTotal = unlabeledMax;
-    for (const entry of problemTotals.values()) {
+    // Sum across distinct checkpoints and problems (never Math.max() across a whole problem).
+    for (const entry of seenCheckpoints.values()) {
       if (entry.earned !== null) {
         total += entry.earned;
         counted += 1;
@@ -776,7 +774,8 @@ export function buildMergedFeedbackJson() {
       }
     }
 
-    if (counted > 0) {
+    // Only overwrite backend submission totals/summary when teacher edits were actually applied.
+    if (updatedSubIds.has(subId) && counted > 0) {
       sub.total_score = Number(total.toFixed(2));
       if (hasMax) {
         const safeMax = Math.max(maxTotal, total);
@@ -928,4 +927,54 @@ export function sendMergedFeedbackToTab2() {
   } catch (err) {
     showInlineError(els.rcError, err.message);
   }
+}
+
+
+/**
+ * Extract unique submission IDs referenced in rcState.studentOverrides keys ("<prob>::<subId>").
+ */
+export function extractSubmissionIdsFromOverrides(studentOverrides = {}) {
+  const ids = new Set();
+  if (!studentOverrides || typeof studentOverrides !== 'object') return ids;
+  for (const key of Object.keys(studentOverrides)) {
+    const idx = key.indexOf('::');
+    const id = (idx >= 0 ? key.slice(idx + 2) : key).trim();
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
+/**
+ * Pure check: returns true when saved studentOverrides exist from a different quiz
+ * (zero overlap with the incoming submission_id list).
+ */
+export function shouldClearStaleReviewState(reviewState, incomingSubmissionIds = []) {
+  const savedIds = extractSubmissionIdsFromOverrides(reviewState?.studentOverrides);
+  if (savedIds.size === 0) return false;
+  const incoming = new Set(
+    Array.from(incomingSubmissionIds || [])
+      .map((s) => String(s ?? '').trim())
+      .filter(Boolean),
+  );
+  if (incoming.size === 0) return false;
+  for (const id of incoming) {
+    if (savedIds.has(id)) return false;
+  }
+  return true;
+}
+
+/**
+ * Clears stale clusterEdits & studentOverrides from RAM and localStorage when a fresh
+ * quiz run has zero submission_id overlap with saved review state.
+ */
+export function clearStaleReviewStateIfMismatch(incomingSubmissionIds = []) {
+  if (!shouldClearStaleReviewState(rcState, incomingSubmissionIds)) return false;
+  rcState.clusterEdits = {};
+  rcState.studentOverrides = {};
+  rcState.activeProblemKey = null;
+  saveReviewStateToStorage();
+  if (els.rcAutosaveStatus) {
+    els.rcAutosaveStatus.textContent = 'Cleared prior quiz review state (new quiz detected)';
+  }
+  return true;
 }

@@ -48,7 +48,7 @@ import {
   updateOcrCheckpointBanner,
 } from './api.js';
 import { applyFeedbackDataToStep3, handleFbPdfSelected } from './pdf-export.js';
-import { applyReviewClustersData, renderRcClusters, renderRcProblemPills, updateRcButtons, updateRcProgressUI } from './review.js';
+import { applyReviewClustersData, clearStaleReviewStateIfMismatch, renderRcClusters, renderRcProblemPills, updateRcButtons, updateRcProgressUI } from './review.js';
 import { updateStep3InputsVisibility } from './redaction.js';
 
 export const OCR_BASE_BACKOFF_MS = 1000;
@@ -340,6 +340,10 @@ export async function runLiveOcr(opts = {}) {
           inFlight = Math.max(0, inFlight - 1);
           completed += 1;
           liveState.ocrPages = orderedResults.filter(Boolean);
+    const freshOcrIds = liveState.ocrPages.map((pg) => String(pg?.submission_id ?? '').trim()).filter(Boolean);
+    if (clearStaleReviewStateIfMismatch(freshOcrIds)) {
+      logModeEvent('local', 'Cleared stale review state from previous quiz (new submission IDs detected)');
+    }
 
           const conf = Number(normalizedPage.ocr_confidence ?? normalizedPage.confidence ?? NaN);
           const flagged =
@@ -1972,6 +1976,11 @@ export async function runGradeAllPages() {
     rcState.feedbackFileName = 'feedback_graded.json';
     els.rcFbName.textContent = rcState.feedbackFileName;
 
+    const freshFbIds = [
+      ...(Array.isArray(updatedFeedback?.submissions) ? updatedFeedback.submissions.map((s) => s?.submission_id) : []),
+      ...(Array.isArray(updatedFeedback?.pages) ? updatedFeedback.pages.map((pg) => pg?.submission_id) : []),
+    ].filter(Boolean);
+    clearStaleReviewStateIfMismatch(freshFbIds);
     applyFeedbackDataToStep3(updatedFeedback, rcState.feedbackFileName, { fromStep2: true });
     if (els.rubricGoStep3Btn) {
       els.rubricGoStep3Btn.classList.remove('hidden');
@@ -2245,6 +2254,11 @@ export async function runRegrade() {
     els.rcFbName.textContent = rcState.feedbackFileName;
 
     // Also update Step 3 preview state in memory if ready
+    const freshFbIds = [
+      ...(Array.isArray(updatedFeedback?.submissions) ? updatedFeedback.submissions.map((s) => s?.submission_id) : []),
+      ...(Array.isArray(updatedFeedback?.pages) ? updatedFeedback.pages.map((pg) => pg?.submission_id) : []),
+    ].filter(Boolean);
+    clearStaleReviewStateIfMismatch(freshFbIds);
     applyFeedbackDataToStep3(updatedFeedback, rcState.feedbackFileName, { fromStep2: true });
 
     updateRcButtons();
