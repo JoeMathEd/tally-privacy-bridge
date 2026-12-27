@@ -561,6 +561,9 @@ export async function renderFbPreviewPage() {
       const firstPageIds = computeFirstPageIds(fbState.matchedPages);
       const isFirstForStudent = isFirstPageOfStudent(item, firstPageIds);
 
+      let scoreBannerDrawn = false;
+      let scoreBannerBottomY = 0.015 * H;
+
       // Score header banner (Page 1 of each student only, mirrors exportAnnotatedPdf)
       if (fbState.showScore && isFirstForStudent && (item.submissionData || item.pageData.needs_human_review)) {
         const scoreFontSize = Math.max(10, Math.min(15, W * 0.024));
@@ -591,19 +594,21 @@ export async function renderFbPreviewPage() {
           ctx.textBaseline = 'top';
           ctx.fillText(bannerText, bx + padX, by + padY);
           ctx.restore();
+          scoreBannerDrawn = true;
+          scoreBannerBottomY = by + bh;
         }
       }
 
-      // Optional triage sticker on Page 1 of each student only (top-right corner, vector pill fallback)
+      // Optional triage sticker on Page 1 of each student only (upper-left below score banner, vector pill fallback)
       if (fbState.stampTriage && isFirstForStudent) {
         const tier = getTriageTierForItem(item);
         if (tier) {
           const stickerImg = await loadTriageImage(tier);
-          const marginX = 0.025 * W;
-          const marginY = 0.015 * H;
+          const marginX = 0.02 * W;
+          const stickerY = scoreBannerDrawn ? scoreBannerBottomY + 8 : 0.015 * H;
           if (stickerImg) {
             const size = Math.max(54, Math.min(108, W * 0.13));
-            ctx.drawImage(stickerImg, W - size - marginX, marginY, size, size);
+            ctx.drawImage(stickerImg, marginX, stickerY, size, size);
           } else {
             ctx.save();
             const fSize = Math.max(10, Math.min(13, W * 0.018));
@@ -611,8 +616,8 @@ export async function renderFbPreviewPage() {
             const lbl = tier.shortLabel;
             const pw = ctx.measureText(lbl).width + 16;
             const ph = fSize + 10;
-            const px = W - pw - marginX;
-            const py = marginY;
+            const px = marginX;
+            const py = stickerY;
             ctx.fillStyle = tier.bg;
             ctx.strokeStyle = tier.color;
             ctx.lineWidth = 1.5;
@@ -873,6 +878,9 @@ export async function exportAnnotatedPdf() {
 
       const isFirstForStudent = isFirstPageOfStudent(item, firstPageIds);
 
+      let scoreBannerDrawn = false;
+      let scoreBannerBottomV = 0.015;
+
       // Score header banner (Page 1 of each student only)
       if (fbState.showScore && isFirstForStudent && (item.submissionData || item.pageData.needs_human_review)) {
         const scoreFontSize = Math.max(8, Math.min(11, dispW * 0.017));
@@ -915,10 +923,12 @@ export async function exportAnnotatedPdf() {
             color: item.pageData.needs_human_review ? rgb(0.71, 0.33, 0.04) : rgb(0.07, 0.09, 0.15),
             rotate: textRotate,
           });
+          scoreBannerDrawn = true;
+          scoreBannerBottomV = bv + bh / dispH;
         }
       }
 
-      // Optional triage sticker on Page 1 of each student only (top-right corner, pdf-lib embedPng + vector pill fallback)
+      // Optional triage sticker on Page 1 of each student only (upper-left below score banner, pdf-lib embedPng + vector pill fallback)
       if (fbState.stampTriage && isFirstForStudent) {
         const tier = getTriageTierForItem(item);
         if (tier) {
@@ -937,8 +947,8 @@ export async function exportAnnotatedPdf() {
             embeddedTriagePngs.set(tier.key, pngImg);
           }
           const stickerPt = Math.max(46, Math.min(72, dispW * 0.11));
-          const su = Math.max(0.02, 1 - 0.025 - stickerPt / dispW);
-          const sv = 0.015;
+          const su = 0.02;
+          const sv = scoreBannerDrawn ? scoreBannerBottomV + 6 / dispH : 0.015;
           if (pngImg) {
             const sRect = visualRectToPdfRect(su, sv, su + stickerPt / dispW, sv + stickerPt / dispH, W, H, rot);
             page.drawImage(pngImg, {
@@ -953,7 +963,7 @@ export async function exportAnnotatedPdf() {
             const fSize = Math.max(7.5, Math.min(9.5, dispW * 0.015));
             const pw = fontBold.widthOfTextAtSize(safeLbl, fSize) + 12;
             const ph = fSize + 8;
-            const pu = Math.max(0.02, 1 - 0.025 - pw / dispW);
+            const pu = 0.02;
             const pRect = visualRectToPdfRect(pu, sv, pu + pw / dispW, sv + ph / dispH, W, H, rot);
             const hexToRgb = (hex) => {
               const h = hex.replace('#', '');
