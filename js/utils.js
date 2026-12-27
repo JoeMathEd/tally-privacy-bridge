@@ -897,3 +897,33 @@ export function validateAndParseRubricJson(rawText) {
   }
   return { ok: false, error: 'Rubric JSON must include a "problems" or "rubrics" field.' };
 }
+
+
+export const UNSUPPORTED_API_RUBRIC_FIELDS = Object.freeze([
+  'numeric_tolerance',
+  'unit_penalty_ratio',
+  'grading_mode',
+]);
+
+/**
+ * Return a shallow-cloned rubric map with unsupported UI/snapshot fields stripped
+ * so payloads sent to strict backend ProblemRubric (extra="forbid") never 422/500.
+ */
+export function stripUnsupportedRubricFieldsForApi(rubricMap) {
+  if (!rubricMap || typeof rubricMap !== 'object' || Array.isArray(rubricMap)) {
+    return rubricMap;
+  }
+  const cleaned = {};
+  for (const [key, entry] of Object.entries(rubricMap)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      cleaned[key] = entry;
+      continue;
+    }
+    const copy = { ...entry };
+    for (const badKey of UNSUPPORTED_API_RUBRIC_FIELDS) {
+      delete copy[badKey];
+    }
+    cleaned[key] = copy;
+  }
+  return cleaned;
+}

@@ -30,6 +30,7 @@ import {
   setGenericProgress,
   setProgress,
   parseSavedOcrJson,
+  stripUnsupportedRubricFieldsForApi,
   validateAndParseRubricJson,
   showInlineError,
   showStatusBanner,
@@ -521,6 +522,8 @@ export function buildApiRubricPayload(rubricState = liveState.rubric) {
       'points',
       'label',
       'grading_mode',
+      'numeric_tolerance',
+      'unit_penalty_ratio',
       'max_points',
       'prompt_text',
       'problem_statement',
@@ -544,22 +547,10 @@ export function buildApiRubricPayload(rubricState = liveState.rubric) {
     base.canonical_latex = String(p.expected_answer ?? base.canonical_latex ?? '').trim();
     const parsedPts = Number(p.points ?? base.total_points ?? 1);
     base.total_points = Number.isFinite(parsedPts) ? parsedPts : 1;
-    if (rawKeys.has('numeric_tolerance')) {
-      const n = Number(p.numeric_tolerance);
-      if (Number.isFinite(n)) base.numeric_tolerance = n;
-    }
-    if (rawKeys.has('unit_penalty_ratio')) {
-      const n = Number(p.unit_penalty_ratio);
-      if (Number.isFinite(n)) base.unit_penalty_ratio = n;
-    }
-    if (rawKeys.has('grading_mode')) {
-      base.grading_mode = p.grading_mode === 'manual_review' ? 'manual_review' : 'cas';
-    }
-
     rubrics[key] = base;
   });
 
-  return { rubrics };
+  return { rubrics: stripUnsupportedRubricFieldsForApi(rubrics) };
 }
 
 export function buildApiOcrPagesPayload(ocrPages = liveState.ocrPages) {
@@ -865,13 +856,88 @@ export async function loadRubricFile(file) {
   }
 }
 
+/**
+ * Pure helper: builds the authoritative exportable rubric object from current
+ * UI state and optional raw JSON textarea text (if the user edited raw JSON
+ * directly before clicking Export without pressing "Apply JSON").
+ * Preserves all user edits (checkpoints, points, answers, descriptions).
+ */
+export function buildExportableRubricState(rubricState = liveState.rubric, rawTextareaValue = '') {
+  const rawText = String(rawTextareaValue ?? '').trim();
+  const baseStr = rubricState ? JSON.stringify(rubricState, null, 2).trim() : '';
+
+  let sourceRubric = rubricState;
+  let usedRawTextarea = false;
+
+  if (rawText && rawText !== baseStr) {
+    const res = validateAndParseRubricJson(rawText);
+    if (!res.ok) {
+      throw new Error(`Fix the syntax error in Raw Rubric JSON before exporting: ${res.error}`);
+    }
+    sourceRubric = normalizeRubricData(res.data);
+    usedRawTextarea = true;
+  }
+
+  if (!sourceRubric || !Array.isArray(sourceRubric.problems)) {
+    return { rubric: null, usedRawTextarea: false };
+  }
+
+  // Mirror latest UI field edits into canonical backend alias keys when present
+  // while keeping checkpoints, table_targets, and all user-edited fields intact.
+  const problems = sourceRubric.problems.map((p) => {
+    const copy = { ...p };
+    if (p.points !== undefined && Number.isFinite(Number(p.points))) {
+      copy.points = Number(p.points);
+      if ('total_points' in copy || 'max_points' in copy) {
+        copy.total_points = Number(p.points);
+      }
+    }
+    if (p.expected_answer !== undefined && 'canonical_latex' in copy) {
+      copy.canonical_latex = String(p.expected_answer);
+    }
+    if (p.prompt !== undefined && 'problem_text' in copy) {
+      copy.problem_text = String(p.prompt);
+    }
+    if (Array.isArray(p.checkpoints)) {
+      copy.checkpoints = p.checkpoints.map((cp) => (cp && typeof cp === 'object' ? { ...cp } : cp));
+    }
+    return copy;
+  });
+
+  return {
+    rubric: { ...sourceRubric, problems },
+    usedRawTextarea,
+  };
+}
+
 export function downloadRubricJson() {
-  if (!liveState.rubric) return;
-  const blob = new Blob([JSON.stringify(liveState.rubric, null, 2)], { type: 'application/json' });
+  showInlineError(els.rubricError, '');
+  let built;
+  try {
+    built = buildExportableRubricState(
+      liveState.rubric,
+      els.rubricRawTextarea ? els.rubricRawTextarea.value : '',
+    );
+  } catch (err) {
+    showInlineError(els.rubricError, err?.message || 'Could not export rubric JSON.');
+    tallySet('oops', 'Fix the Raw Rubric JSON syntax error before exporting.');
+    return;
+  }
+  if (!built.rubric) return;
+
+  // Flush synced state back into liveState.rubric (and re-render if raw JSON changed)
+  liveState.rubric = built.rubric;
+  if (built.usedRawTextarea) {
+    renderRubricEditor();
+  } else {
+    syncRawRubricTextarea();
+  }
+
+  const blob = new Blob([JSON.stringify(built.rubric, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const outName = liveState.rubricFileName || 'rubric.json';
   triggerDownload(url, outName);
-  logModeEvent('local', `Exported ${outName} locally`);
+  logModeEvent('local', `Exported ${outName} locally (${built.rubric.problems.length} problem${built.rubric.problems.length === 1 ? '' : 's'})`);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 

@@ -617,3 +617,112 @@ describe('v40 Bug fixes: Step 3 scroll annotations & Step 4 Match Names live syn
     assert.ok(appSrc.includes('renderClassSummary(sumState.lastSummary)'), 'app.js must re-render Step 4 summary when Match Names changes');
   });
 });
+
+import { stripUnsupportedRubricFieldsForApi } from '../js/utils.js';
+
+describe('v40.1 stripUnsupportedRubricFieldsForApi (/regrade extra="forbid" hotfix)', () => {
+  it('strips numeric_tolerance, unit_penalty_ratio, and grading_mode without mutating input or dropping valid fields', () => {
+    const raw = {
+      '1': {
+        problem_text: 'Solve 2x + 3 = 7',
+        canonical_latex: 'x = 2',
+        total_points: 2,
+        checkpoints: [{ description: 'Subtract 3', points: 1 }],
+        numeric_tolerance: 0.01,
+        unit_penalty_ratio: 0.25,
+        grading_mode: 'cas',
+      },
+      '2': {
+        problem_text: 'Complete the table',
+        canonical_latex: '',
+        total_points: 4,
+        table_targets: [{ row: 0, col: 1, value: '6' }],
+        grading_mode: 'manual_review',
+      },
+    };
+    const cleaned = stripUnsupportedRubricFieldsForApi(raw);
+
+    assert.equal('numeric_tolerance' in cleaned['1'], false);
+    assert.equal('unit_penalty_ratio' in cleaned['1'], false);
+    assert.equal('grading_mode' in cleaned['1'], false);
+    assert.equal('grading_mode' in cleaned['2'], false);
+
+    assert.equal(cleaned['1'].problem_text, 'Solve 2x + 3 = 7');
+    assert.equal(cleaned['1'].canonical_latex, 'x = 2');
+    assert.equal(cleaned['1'].total_points, 2);
+    assert.deepEqual(cleaned['1'].checkpoints, [{ description: 'Subtract 3', points: 1 }]);
+    assert.deepEqual(cleaned['2'].table_targets, [{ row: 0, col: 1, value: '6' }]);
+
+    // Input remains untouched for local UI editor state
+    assert.equal(raw['1'].numeric_tolerance, 0.01);
+    assert.equal(raw['1'].unit_penalty_ratio, 0.25);
+    assert.equal(raw['1'].grading_mode, 'cas');
+  });
+});
+
+import { buildExportableRubricState } from '../js/live-workflow.js';
+
+describe('v40.1 buildExportableRubricState (Export Rubric JSON current state)', () => {
+  it('flushes edited raw JSON textarea checkpoints/points/answers instead of stale liveState.rubric', () => {
+    const stale = {
+      problems: [
+        {
+          problem_id: '1',
+          label: 'Problem 1',
+          points: 2,
+          total_points: 2,
+          expected_answer: 'x = 1',
+          canonical_latex: 'x = 1',
+          prompt: 'Old prompt',
+          problem_text: 'Old prompt',
+          checkpoints: [{ description: 'Old step', points: 1 }],
+        },
+      ],
+    };
+    const editedRaw = JSON.stringify({
+      problems: [
+        {
+          problem_id: '1',
+          label: 'Problem 1',
+          points: 4,
+          total_points: 4,
+          expected_answer: 'x = 5',
+          canonical_latex: 'x = 5',
+          prompt: 'Solve 2x = 10',
+          problem_text: 'Solve 2x = 10',
+          checkpoints: [{ description: 'Divide both sides by 2', points: 4 }],
+        },
+      ],
+    }, null, 2);
+
+    const built = buildExportableRubricState(stale, editedRaw);
+    assert.equal(built.usedRawTextarea, true);
+    assert.equal(built.rubric.problems[0].points, 4);
+    assert.equal(built.rubric.problems[0].total_points, 4);
+    assert.equal(built.rubric.problems[0].expected_answer, 'x = 5');
+    assert.equal(built.rubric.problems[0].canonical_latex, 'x = 5');
+    assert.equal(built.rubric.problems[0].prompt, 'Solve 2x = 10');
+    assert.deepEqual(built.rubric.problems[0].checkpoints, [{ description: 'Divide both sides by 2', points: 4 }]);
+  });
+
+  it('mirrors latest structured editor edits into canonical alias keys when raw textarea is unchanged', () => {
+    const edited = {
+      problems: [
+        {
+          problem_id: '2',
+          points: 3,
+          total_points: 1,
+          expected_answer: 'y = 7',
+          canonical_latex: 'y = 0',
+          prompt: 'Updated prompt',
+          problem_text: 'Stale prompt',
+        },
+      ],
+    };
+    const built = buildExportableRubricState(edited, '');
+    assert.equal(built.usedRawTextarea, false);
+    assert.equal(built.rubric.problems[0].total_points, 3);
+    assert.equal(built.rubric.problems[0].canonical_latex, 'y = 7');
+    assert.equal(built.rubric.problems[0].problem_text, 'Updated prompt');
+  });
+});
