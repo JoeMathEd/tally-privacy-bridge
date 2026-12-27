@@ -582,6 +582,33 @@ hooks.onNameMatchChanged = () => {
   }
 };
 hooks.onReviewStateSaved = updateRcButtons;
+hooks.restoreReviewState = (data) => {
+  if (!data || typeof data !== 'object') return;
+  rcState.clusterEdits = data.clusterEdits && typeof data.clusterEdits === 'object' ? data.clusterEdits : {};
+  rcState.studentOverrides = data.studentOverrides && typeof data.studentOverrides === 'object' ? data.studentOverrides : {};
+  if (typeof data.activeProblemKey === 'string' && rcState.problemsMap.has(data.activeProblemKey)) {
+    rcState.activeProblemKey = data.activeProblemKey;
+  }
+  saveReviewStateToStorage();
+  renderRcProblemPills();
+  renderRcClusters();
+  updateRcButtons();
+};
+hooks.restoreTeacherPrefs = (prefs) => {
+  if (!prefs || typeof prefs !== 'object') return;
+  teacherPrefsState.current = saveTeacherPrefs(prefs);
+  fbState.stampTriage = Boolean(teacherPrefsState.current.stampTriageSticker);
+  syncPrefsToDom();
+  if (rcState.problemsMap.size > 0) renderRcClusters();
+  if (fbState.pdfDoc && fbState.matchedPages.length > 0) renderFbPreviewPage();
+  if (sumState.lastSummary) renderClassSummary(sumState.lastSummary);
+};
+hooks.restoreSummary = (summary) => {
+  if (!summary || typeof summary !== 'object') return;
+  sumState.lastSummary = summary;
+  renderClassSummary(summary);
+  updateSummaryControls();
+};
 hooks.switchTab = switchTab;
 hooks.updateLiveControls = updateLiveControls;
 

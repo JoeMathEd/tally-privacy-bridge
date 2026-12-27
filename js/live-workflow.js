@@ -1,8 +1,10 @@
 // TALLY Privacy Bridge v35.1 — Live Cloud Run workflow (/ocr-page, /regrade, /cluster, /generate-rubric).
 
 import { getGradingStylePromptNote } from './triage.js';
-import { beginMode, logModeEvent } from './mode-indicator.js';
+import { beginMode, getActivityLog, logModeEvent } from './mode-indicator.js';
+import { buildSafeSnapshotPackage, parseSnapshotZip } from './snapshot.js';
 import {
+  sumState,
   teacherPrefsState,
   API_URL_STORAGE_KEY,
   BLANK_PDF_MAX_HEIGHT,
@@ -2417,6 +2419,7 @@ export async function runCluster() {
 // ============================================================
 
 let pendingResumeOcr = null;
+let pendingResumeSnapshot = null;
 let pendingResumeRubric = null;
 let pendingResumeReview = null;
 
@@ -2428,15 +2431,114 @@ function updateResumeExtrasStatus() {
   els.resumeExtrasStatus.textContent = parts.length > 0 ? parts.join(' · ') : 'Optional: attach rubric.json or review_state.json to restore more of your session.';
 }
 
+export function downloadSafeSnapshotZip() {
+  showInlineError(els.rubricError, '');
+  let flushedRubric = null;
+  if (liveState.rubric) {
+    try {
+      const built = buildExportableRubricState(
+        liveState.rubric,
+        els.rubricRawTextarea ? els.rubricRawTextarea.value : '',
+      );
+      if (built.rubric) {
+        flushedRubric = built.rubric;
+        liveState.rubric = built.rubric;
+        if (built.usedRawTextarea) {
+          renderRubricEditor();
+        } else {
+          syncRawRubricTextarea();
+        }
+      }
+    } catch (err) {
+      showInlineError(els.rubricError, err?.message || 'Fix Raw Rubric JSON before exporting snapshot.');
+      showInlineError(els.resumeOcrError, err?.message || 'Fix Raw Rubric JSON before exporting snapshot.');
+      tallySet('oops', 'Fix the Raw Rubric JSON syntax error before exporting snapshot.');
+      return null;
+    }
+  }
+
+  const hasReview = Boolean(
+    (rcState.clusterEdits && Object.keys(rcState.clusterEdits).length > 0)
+    || (rcState.studentOverrides && Object.keys(rcState.studentOverrides).length > 0)
+    || rcState.activeProblemKey,
+  );
+  const reviewStatePayload = hasReview
+    ? {
+        version: 1,
+        exported_at: new Date().toISOString(),
+        activeProblemKey: rcState.activeProblemKey || null,
+        clusterEdits: rcState.clusterEdits || {},
+        studentOverrides: rcState.studentOverrides || {},
+      }
+    : null;
+
+  const feedbackPayload = rcState.lastMergedFeedback || rcState.feedbackData || fbState.feedbackData || null;
+  const summaryPayload = sumState.lastSummary || null;
+  const prefsPayload = teacherPrefsState.current ? { ...teacherPrefsState.current } : null;
+  const activityPayload = getActivityLog();
+
+  try {
+    const pkg = buildSafeSnapshotPackage({
+      ocrPages: Array.isArray(liveState.ocrPages) && liveState.ocrPages.length > 0 ? liveState.ocrPages : null,
+      rubric: flushedRubric,
+      reviewState: reviewStatePayload,
+      feedback: feedbackPayload,
+      summary: summaryPayload,
+      teacherPrefs: prefsPayload,
+      activityLog: activityPayload,
+    });
+    const blob = new Blob([pkg.bytes], { type: 'application/zip' });
+    const url = URL.createObjectURL(blob);
+    triggerDownload(url, pkg.filename);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    logModeEvent(
+      'local',
+      `Exported safe snapshot ${pkg.filename} (${pkg.includedFiles.length} anonymized files — no PDF, names, or keys)`,
+    );
+    tallySet('happy', `Downloaded safe snapshot ${pkg.filename} (anonymized only).`);
+    return pkg;
+  } catch (err) {
+    const msg = err?.message || 'Could not build safe snapshot ZIP.';
+    showInlineError(els.resumeOcrError, msg);
+    showInlineError(els.rubricError, msg);
+    tallySet('sad', 'Could not create snapshot ZIP.');
+    return null;
+  }
+}
+
 export async function handleResumeOcrFile(file) {
   pendingResumeOcr = null;
+  pendingResumeSnapshot = null;
   if (els.resumeOcrApplyBtn) els.resumeOcrApplyBtn.disabled = true;
   showInlineError(els.resumeOcrError, '');
   if (!file) {
     if (els.resumeOcrStatus) els.resumeOcrStatus.textContent = 'No file selected yet.';
     return;
   }
+  const lowerName = String(file.name || '').toLowerCase();
+  const isZip = lowerName.endsWith('.zip') || file.type === 'application/zip' || file.type === 'application/x-zip-compressed';
   try {
+    if (isZip) {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const res = parseSnapshotZip(buf);
+      if (!res.ok) {
+        if (els.resumeOcrStatus) els.resumeOcrStatus.textContent = 'Could not load snapshot ZIP.';
+        showInlineError(els.resumeOcrError, res.error);
+        return;
+      }
+      pendingResumeSnapshot = { ...res, fileName: file.name };
+      if (els.resumeOcrStatus) {
+        els.resumeOcrStatus.textContent = res.summaryText;
+      }
+      if (els.resumeOcrApplyBtn) {
+        els.resumeOcrApplyBtn.textContent = (res.ocrPages?.length || res.rubric || res.reviewState)
+          ? 'Restore snapshot & skip to Step 2'
+          : 'Restore snapshot & open Step 4';
+        els.resumeOcrApplyBtn.disabled = false;
+      }
+      return;
+    }
+
     const text = await file.text();
     const res = parseSavedOcrJson(text);
     if (!res.ok) {
@@ -2453,10 +2555,13 @@ export async function handleResumeOcrFile(file) {
     if (els.resumeOcrStatus) {
       els.resumeOcrStatus.textContent = `Loaded ${res.pageCount} ${pWord} · ${res.studentCount} ${sWord}${idsPreview}`;
     }
-    if (els.resumeOcrApplyBtn) els.resumeOcrApplyBtn.disabled = false;
+    if (els.resumeOcrApplyBtn) {
+      els.resumeOcrApplyBtn.textContent = 'Use saved OCR & skip to rubric / grading';
+      els.resumeOcrApplyBtn.disabled = false;
+    }
   } catch (err) {
     if (els.resumeOcrStatus) els.resumeOcrStatus.textContent = 'Could not read that file.';
-    showInlineError(els.resumeOcrError, err?.message || 'Unexpected error reading OCR JSON.');
+    showInlineError(els.resumeOcrError, err?.message || 'Unexpected error reading file.');
   }
 }
 
@@ -2501,6 +2606,63 @@ export async function handleResumeReviewFile(file) {
 }
 
 export function applySavedOcrAndSkip() {
+  if (pendingResumeSnapshot) {
+    const snap = pendingResumeSnapshot;
+    const restored = [];
+    if (snap.ocrPages && snap.ocrPages.length > 0) {
+      liveState.ocrPages = snap.ocrPages;
+      restored.push(`${snap.ocrPages.length} OCR page${snap.ocrPages.length === 1 ? '' : 's'}`);
+    }
+    if (snap.rubric) {
+      liveState.rubric = normalizeRubricData(snap.rubric);
+      liveState.rubricFileName = 'rubric.json';
+      renderRubricEditor();
+      restored.push(`rubric (${liveState.rubric.problems.length} problem${liveState.rubric.problems.length === 1 ? '' : 's'})`);
+    }
+    if (snap.feedback) {
+      applyFeedbackDataToStep3(snap.feedback, 'feedback.json (snapshot)');
+      rcState.feedbackData = snap.feedback;
+      rcState.lastMergedFeedback = snap.feedback;
+      restored.push('feedback');
+    }
+    if (snap.reviewState && typeof hooks.restoreReviewState === 'function') {
+      hooks.restoreReviewState(snap.reviewState);
+      restored.push('review state');
+    }
+    if (snap.teacherPrefs && typeof hooks.restoreTeacherPrefs === 'function') {
+      hooks.restoreTeacherPrefs(snap.teacherPrefs);
+      restored.push('preferences');
+    }
+    if (snap.summary && typeof hooks.restoreSummary === 'function') {
+      hooks.restoreSummary(snap.summary);
+      restored.push('class summary');
+    }
+
+    const goToSummary = Boolean(
+      (snap.summary || snap.feedback)
+      && !(snap.ocrPages && snap.ocrPages.length > 0)
+      && !snap.rubric
+      && !snap.reviewState,
+    );
+    showInlineError(els.resumeOcrError, '');
+    showStatusBanner(
+      els.rubricStatusBanner,
+      els.rubricStatusText,
+      `Restored ${restored.join(' · ')} from ${snap.fileName || 'snapshot.zip'} (zero OCR calls).`,
+      false,
+    );
+    updateLiveControls();
+    logModeEvent('local', `Restored snapshot ${snap.fileName || 'snapshot.zip'} (${restored.join(' · ')}) locally — skipped OCR`);
+    tallySet('happy', `Restored ${restored.join(' · ')} from snapshot.`);
+    if (typeof hooks.switchTab === 'function') {
+      hooks.switchTab(goToSummary ? 'summary' : 'review');
+    }
+    if (typeof hooks.syncNextStep === 'function') {
+      hooks.syncNextStep();
+    }
+    return;
+  }
+
   if (!pendingResumeOcr || !Array.isArray(pendingResumeOcr.pages) || pendingResumeOcr.pages.length === 0) {
     return;
   }
@@ -2561,5 +2723,11 @@ export function bindResumeOcrEvents() {
   }
   if (els.resumeOcrApplyBtn) {
     els.resumeOcrApplyBtn.addEventListener('click', applySavedOcrAndSkip);
+  }
+  if (els.snapshotExportBtn) {
+    els.snapshotExportBtn.addEventListener('click', downloadSafeSnapshotZip);
+  }
+  if (els.resumeSnapshotExportBtn) {
+    els.resumeSnapshotExportBtn.addEventListener('click', downloadSafeSnapshotZip);
   }
 }

@@ -78,6 +78,9 @@
               Load Review State (.json)
               <input id="rc-import-state-input" type="file" accept="application/json,.json" />
             </label>
+            <button id="snapshot-export-btn" class="btn btn-secondary btn-sm" type="button" title="Export a safe anonymized snapshot (.zip) — excludes PDF, student names, and API keys">
+              Download safe snapshot (.zip)
+            </button>
             <span id="rc-autosave-status" class="muted">Autosaves locally</span>
           </div>
         </div>
@@ -429,13 +432,13 @@
 
       <details id="resume-ocr-details" class="resume-ocr-details">
         <summary class="resume-ocr-summary">
-          Returning or testing? Load saved OCR JSON (skip OCR)
+          Returning or testing? Load saved OCR JSON or snapshot (.zip)
         </summary>
         <div class="resume-ocr-body">
           <div class="resume-ocr-row">
             <label class="btn btn-secondary btn-sm resume-ocr-file-label" for="resume-ocr-input">
-              Choose ocr_pages JSON
-              <input id="resume-ocr-input" class="sr-only-file-input" type="file" accept="application/json,.json" />
+              Choose OCR JSON or snapshot (.zip)
+              <input id="resume-ocr-input" class="sr-only-file-input" type="file" accept="application/json,.json,application/zip,.zip" />
             </label>
             <span id="resume-ocr-status" class="resume-ocr-status">No file selected yet.</span>
             <button id="resume-ocr-apply-btn" class="btn btn-primary btn-sm" type="button" disabled>
@@ -454,7 +457,7 @@
             <span id="resume-extras-status" class="resume-extras-status">Optional: attach rubric.json or review_state.json to restore more of your session.</span>
           </div>
           <p id="resume-ocr-error" class="inline-error hidden" role="alert"></p>
-          <p class="resume-ocr-tip">Tip: you can also drop the original PDF above later if you want to stamp annotated PDFs in Step 3.</p>
+          <p class="resume-ocr-tip">Tip: you can also drop the original PDF above later if you want to stamp annotated PDFs in Step 3. Need help troubleshooting? <button id="resume-snapshot-export-btn" class="btn-link-inline" type="button">Export a safe anonymized snapshot (.zip)</button> — excludes PDF, names &amp; API keys.</p>
         </div>
       </details>
     </div>

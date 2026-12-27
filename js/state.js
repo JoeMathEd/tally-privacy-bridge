@@ -143,6 +143,8 @@ export const els = {
   resumeRubricInput: (typeof document !== 'undefined' ? document.getElementById('resume-rubric-input') : null),
   resumeReviewInput: (typeof document !== 'undefined' ? document.getElementById('resume-review-input') : null),
   resumeExtrasStatus: (typeof document !== 'undefined' ? document.getElementById('resume-extras-status') : null),
+  snapshotExportBtn: (typeof document !== 'undefined' ? document.getElementById('snapshot-export-btn') : null),
+  resumeSnapshotExportBtn: (typeof document !== 'undefined' ? document.getElementById('resume-snapshot-export-btn') : null),
   fbScrollBar: (typeof document !== 'undefined' ? document.getElementById('fb-preview-scroll-bar') : null),
   fbScrollStatus: (typeof document !== 'undefined' ? document.getElementById('fb-scroll-status') : null),
   fbShowAllBtn: (typeof document !== 'undefined' ? document.getElementById('fb-show-all-btn') : null),

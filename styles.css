@@ -4121,3 +4121,19 @@ body[data-execution-mode="ai"] {
   font-weight: 700;
   color: var(--text);
 }
+
+/* v41 safe snapshot inline link button */
+.btn-link-inline {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: var(--primary, #2563eb);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.btn-link-inline:hover {
+  opacity: 0.85;
+}

@@ -726,3 +726,89 @@ describe('v40.1 buildExportableRubricState (Export Rubric JSON current state)', 
     assert.equal(built.rubric.problems[0].problem_text, 'Updated prompt');
   });
 });
+
+import {
+  ALLOWED_SNAPSHOT_FILES,
+  assertSafeSnapshotFiles,
+  buildSafeSnapshotPackage,
+  buildStoreZip,
+  parseSnapshotZip,
+  readStoreZip,
+} from '../js/snapshot.js';
+
+describe('v41 safe anonymized snapshot (.zip)', () => {
+  it('round-trips UTF-8 JSON content cleanly via buildStoreZip / readStoreZip', () => {
+    const input = {
+      'manifest.json': JSON.stringify({ schema_version: '1.0', app_version: 'v41', note: 'π ≈ 3.14159 · √2' }),
+      'ocr_pages.json': JSON.stringify({ ocr_pages: [{ submission_id: 'STU-1001', text: 'x² − 4 = 0' }] }),
+    };
+    const zipBytes = buildStoreZip(input);
+    const parsed = readStoreZip(zipBytes);
+    assert.deepEqual(parsed.entries.map((e) => e.name), ['manifest.json', 'ocr_pages.json']);
+    assert.equal(parsed.textFiles['manifest.json'], input['manifest.json']);
+    assert.equal(parsed.textFiles['ocr_pages.json'], input['ocr_pages.json']);
+  });
+
+  it('assertSafeSnapshotFiles allows only allowlisted JSON filenames and rejects forbidden files', () => {
+    assert.doesNotThrow(() => {
+      assertSafeSnapshotFiles({
+        'manifest.json': '{}',
+        'ocr_pages.json': '[]',
+        'rubric.json': '{}',
+      });
+    });
+    for (const bad of ['lookup_quiz.csv', 'student_scans.pdf', 'names.json', 'roster.txt', '../evil.json']) {
+      assert.throws(() => assertSafeSnapshotFiles({ [bad]: 'nope' }));
+    }
+    assert.ok(ALLOWED_SNAPSHOT_FILES.includes('manifest.json'));
+    assert.ok(!ALLOWED_SNAPSHOT_FILES.includes('names.json'));
+  });
+
+  it('strips apiKey, pilotCode, nameMatchState, and student names from safe snapshot packages', () => {
+    const pkg = buildSafeSnapshotPackage({
+      ocrPages: [{ submission_id: 'STU-5348', page_index: 0, text: '2x = 6', studentName: 'SECRET NAME' }],
+      rubric: { problems: [{ problem_id: '1', points: 4, expected_answer: 'x = 3' }] },
+      reviewState: {
+        activeProblemKey: '1',
+        clusterEdits: { '1': { score: 4 } },
+        studentOverrides: {},
+        nameMap: { 'STU-5348': 'Alice Secret' },
+        nameMatchState: { matches: { 'STU-5348': 'Alice Secret' } },
+      },
+      teacherPrefs: {
+        gradingStyle: 'traditional',
+        triageCutoffs: { ready: 80, almost: 50 },
+        apiKey: 'sk-super-secret',
+        pilotCode: 'PILOT-9999',
+        'X-Tally-Key': 'secret-header',
+      },
+      activityLog: [{ timestamp: '08:00:00', mode: 'local', badge: 'Local', message: 'Ready' }],
+    });
+
+    const parsed = parseSnapshotZip(pkg.bytes);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.manifest.app_version, 'v41');
+    assert.equal(parsed.manifest.privacy_guarantee, 'anonymized_only_no_names_no_pdf_no_keys');
+    assert.equal(parsed.manifest.ocr_page_count, 1);
+    assert.equal(parsed.manifest.student_count, 1);
+    assert.equal(parsed.manifest.rubric_problem_count, 1);
+
+    const rawAll = Object.values(readStoreZip(pkg.bytes).textFiles).join('\n');
+    for (const leaked of ['sk-super-secret', 'PILOT-9999', 'secret-header', 'Alice Secret', 'SECRET NAME', 'nameMatchState', 'nameMap']) {
+      assert.equal(rawAll.includes(leaked), false, `Snapshot leaked forbidden token: ${leaked}`);
+    }
+  });
+
+  it('rejects corrupted zips and zips with no recognized TALLY JSON files', () => {
+    const emptyZip = buildStoreZip({ 'notes.txt': 'hello world' });
+    const emptyRes = parseSnapshotZip(emptyZip);
+    assert.equal(emptyRes.ok, false);
+    assert.match(emptyRes.error, /No recognized TALLY snapshot JSON/);
+
+    const corrupt = buildStoreZip({ 'rubric.json': '{"problems":[]}' });
+    corrupt[45] ^= 0xff; // flip a data byte (after 30B LFH + 11B 'rubric.json') -> CRC mismatch
+    const corruptRes = parseSnapshotZip(corrupt);
+    assert.equal(corruptRes.ok, false);
+    assert.match(corruptRes.error, /CRC-32|Corrupted/i);
+  });
+});
