@@ -713,3 +713,35 @@ renderRubricEditor();
 initLibraries();
 loadOcrCheckpoint().then(() => updateOcrCheckpointBanner());
 syncNextStep();
+
+function bindPilotTermsModal() {
+  const trigger = document.getElementById('pilot-terms-btn');
+  const modal = document.getElementById('pilot-terms-modal');
+  const closeBtn = document.getElementById('pilot-terms-close-btn');
+  const closeX = document.getElementById('pilot-terms-close-x');
+  if (!trigger || !modal) return;
+
+  const openModal = () => {
+    modal.classList.remove('hidden');
+    if (closeBtn) closeBtn.focus();
+  };
+  const closeModal = () => {
+    if (modal.classList.contains('hidden')) return;
+    modal.classList.add('hidden');
+    trigger.focus();
+  };
+
+  trigger.addEventListener('click', openModal);
+  if (closeBtn) closeBtn.addEventListener('click', closeModal);
+  if (closeX) closeX.addEventListener('click', closeModal);
+  modal.addEventListener('click', (event) => {
+    if (event.target === modal) closeModal();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !modal.classList.contains('hidden')) {
+      event.preventDefault();
+      closeModal();
+    }
+  });
+}
+bindPilotTermsModal();

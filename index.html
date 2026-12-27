@@ -624,7 +624,7 @@
       <section id="s2-grade-card" class="card">
         <div class="card-head-split">
           <div>
-            <h2>Pick a problem</h2>
+            <h2>Review by problem</h2>
             <p id="rc-progress-summary" class="hint-lg">Load answer groups or run clustering above to see your grading queue.</p>
           </div>
           <div class="kbd-hints" aria-label="Keyboard shortcuts">
@@ -1000,8 +1000,30 @@
   </main>
 
   <footer class="container site-footer">
-    <span>TALLY Privacy Bridge · Runs locally in your browser · Student names never leave your computer</span>
+    <span>TALLY Privacy Bridge · Redaction &amp; names stay local in your browser · Anonymized work is sent for OCR &amp; grading · <button id="pilot-terms-btn" class="btn-link-inline footer-terms-btn" type="button" aria-haspopup="dialog" aria-controls="pilot-terms-modal">Pilot Disclaimer &amp; Terms</button></span>
   </footer>
+
+  <!-- Accessible Pilot Disclaimer & Terms modal -->
+  <div id="pilot-terms-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pilot-terms-title">
+    <div class="modal-card pilot-terms-card">
+      <div class="modal-head">
+        <h2 id="pilot-terms-title">Pilot Disclaimer &amp; Terms of Use</h2>
+        <button id="pilot-terms-close-x" class="btn btn-ghost btn-sm" type="button" aria-label="Close Pilot Disclaimer &amp; Terms">✕</button>
+      </div>
+      <div class="modal-body">
+        <ul class="pilot-terms-list">
+          <li><strong>Human review required:</strong> Automated OCR, math checks, and feedback are suggestions and can contain errors. You remain responsible for reviewing and verifying all scores, annotations, and comments before returning work or entering official grades.</li>
+          <li><strong>De-identification &amp; institutional approval:</strong> Original PDFs, pasted rosters, student names, and name crops stay in your browser's temporary memory. Before uploading anonymized pages for cloud OCR and grading, verify that all names, student IDs, and other identifying details are fully redacted, and confirm your use complies with your school or district's policies.</li>
+          <li><strong>Troubleshooting snapshots:</strong> Exported snapshot <code>.zip</code> files exclude original PDFs, page images, student names, and API keys, though you should still avoid uploading or sharing any file that contains identifying math work or notes.</li>
+          <li><strong>Pilot status (no warranty):</strong> TALLY Math Privacy Bridge is an experimental pilot tool provided &ldquo;as is&rdquo; without warranties of accuracy, availability, or fitness for a particular purpose. Do not rely on browser storage as your permanent gradebook.</li>
+        </ul>
+        <p class="pilot-terms-contact">Questions or issues? Contact <a href="joechampion@boisestate.edu">joechampion@boisestate.edu</a>.</p>
+      </div>
+      <div class="modal-foot">
+        <button id="pilot-terms-close-btn" class="btn btn-primary btn-sm" type="button">Close</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Optional self-hosted KaTeX scripts (safe no-op if absent) -->
   <script src="./vendor/katex/katex.min.js" defer></script>
