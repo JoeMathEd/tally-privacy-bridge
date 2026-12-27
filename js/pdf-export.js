@@ -243,12 +243,43 @@ export function visualRectToPdfRect(u1, v1, u2, v2, W, H, rot) {
   };
 }
 
+/**
+ * Pure helper: resolve PDF page number and anonymous submission ID for a feedback page,
+ * using lookupByPageId when present and falling back cleanly when no lookup CSV is loaded.
+ */
+export function resolveFeedbackPageMapping(pageData, pageIndex, lookupByPageId, numPages) {
+  const pageId = String(pageData?.page_id ?? '').trim() || `PAGE-${pageIndex + 1}`;
+  const hasLookup = lookupByPageId && typeof lookupByPageId.get === 'function' && lookupByPageId.size > 0;
+  if (hasLookup) {
+    const lookup = lookupByPageId.get(pageId);
+    if (lookup) {
+      return {
+        pageId,
+        originalPageNumber: Number(lookup.original_page_number),
+        submissionId: lookup.submission_id || String(pageData?.submission_id ?? '').trim(),
+        usedFallback: false,
+      };
+    }
+    return { pageId, originalPageNumber: null, submissionId: '', usedFallback: false, missingLookup: true };
+  }
+  const explicitOrig = Number(pageData?.original_page_number);
+  const candidate = Number.isFinite(explicitOrig) && explicitOrig >= 1 && explicitOrig <= numPages
+    ? explicitOrig
+    : Math.min(numPages, Math.max(1, pageIndex + 1));
+  return {
+    pageId,
+    originalPageNumber: candidate,
+    submissionId: String(pageData?.submission_id ?? '').trim() || pageId.replace(/-P\d+$/i, ''),
+    usedFallback: true,
+  };
+}
+
 export function rebuildFeedbackMatches() {
   fbState.matchedPages = [];
   fbState.warnings = [];
   fbState.totalAnnotationsToStamp = 0;
 
-  if (!fbState.pdfDoc || fbState.lookupByPageId.size === 0 || !fbState.feedbackData) {
+  if (!fbState.pdfDoc || !fbState.feedbackData) {
     updateFbSummaryUI();
     updateFbControls();
     renderFbPreviewPage();
@@ -258,20 +289,20 @@ export function rebuildFeedbackMatches() {
   const pages = Array.isArray(fbState.feedbackData.pages) ? fbState.feedbackData.pages : [];
   const matchedStudents = new Set();
 
-  for (const pageData of pages) {
-    const pageId = String(pageData?.page_id ?? '').trim();
-    if (!pageId) {
-      fbState.warnings.push('Skipped an entry in feedback.json with a missing page_id.');
-      continue;
-    }
-
-    const lookup = fbState.lookupByPageId.get(pageId);
-    if (!lookup) {
+  for (let pageIdx = 0; pageIdx < pages.length; pageIdx += 1) {
+    const pageData = pages[pageIdx];
+    const resolved = resolveFeedbackPageMapping(pageData, pageIdx, fbState.lookupByPageId, fbState.numPages);
+    const pageId = resolved.pageId;
+    if (resolved.missingLookup) {
       fbState.warnings.push(`Missing lookup mapping for page_id "${pageId}" (skipped).`);
       continue;
     }
 
-    const origNum = lookup.original_page_number;
+    const lookup = {
+      original_page_number: resolved.originalPageNumber,
+      submission_id: resolved.submissionId,
+    };
+    const origNum = resolved.originalPageNumber;
     if (origNum < 1 || origNum > fbState.numPages) {
       fbState.warnings.push(
         `page_id "${pageId}" maps to PDF page ${origNum}, which is outside 1..${fbState.numPages} (skipped).`
@@ -343,7 +374,7 @@ export function rebuildFeedbackMatches() {
 }
 
 export function updateFbSummaryUI() {
-  if (!fbState.pdfDoc || fbState.lookupByPageId.size === 0 || !fbState.feedbackData) {
+  if (!fbState.pdfDoc || !fbState.feedbackData) {
     els.fbStatPages.textContent = '—';
     els.fbStatStudents.textContent = '—';
     els.fbStatAnnotations.textContent = '—';

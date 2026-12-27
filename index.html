@@ -20,7 +20,8 @@
         <img src="./assets/tally/tally-privacy-icon.png" alt="TALLY Privacy Bridge" class="brand-hero-icon" width="150" height="150">
         <div>
           <h1 id="app-title">TALLY Privacy Bridge</h1>
-          <p class="subtitle">Private, browser-only grading helper — student names never leave your computer</p>
+          <p class="subtitle"><strong>Triaged Assessment for Line-Level Accuracy</strong> · Redaction &amp; names stay local in your browser</p>
+          <p class="author-credit">By Joe Champion · <a href="mailto:joechampion@boisestate.edu">joechampion@boisestate.edu</a></p>
         </div>
       </div>
 
@@ -85,38 +86,7 @@
           </div>
         </div>
 
-        <div class="pref-section" aria-label="Grading style and triage preferences">
-          <div class="pref-head">
-            <strong>Grading Style &amp; Triage <span class="optional">(saved locally, no student data)</span></strong>
-            <button id="pref-reset-btn" class="btn btn-ghost btn-xs" type="button">Reset defaults</button>
-          </div>
-          <div class="pref-grid">
-            <div class="field">
-              <label for="pref-grading-style">Grading style preset</label>
-              <select id="pref-grading-style">
-                <option value="traditional">Traditional Step-Based Points</option>
-                <option value="discrete">Discrete Partial Credit (0 / 1 / half / full)</option>
-                <option value="mastery">Mastery / Standards-Based (4 levels)</option>
-                <option value="binary">Binary / Check-off (Not yet / Met)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="pref-cutoff-ready">Ready to Roll (%)</label>
-              <input id="pref-cutoff-ready" type="number" min="0" max="100" step="1" value="80" />
-            </div>
-            <div class="field">
-              <label for="pref-cutoff-almost">Almost There (%)</label>
-              <input id="pref-cutoff-almost" type="number" min="0" max="100" step="1" value="50" />
-            </div>
-          </div>
-          <div id="pref-mastery-row" class="pref-mastery-row hidden">
-            <span class="hint">Mastery labels:</span>
-            <input id="pref-mastery-0" type="text" maxlength="24" value="Beginning" aria-label="Mastery level 1 label" />
-            <input id="pref-mastery-1" type="text" maxlength="24" value="Progressing" aria-label="Mastery level 2 label" />
-            <input id="pref-mastery-2" type="text" maxlength="24" value="Achieving" aria-label="Mastery level 3 label" />
-            <input id="pref-mastery-3" type="text" maxlength="24" value="Extending" aria-label="Mastery level 4 label" />
-          </div>
-        </div>
+
       </div>
     </section>
 
@@ -234,16 +204,16 @@
 
         <div class="blank-quiz-step1-box">
           <div class="blank-quiz-step1-head">
-            <strong>Optional: Upload a blank quiz or assessment</strong>
-            <span class="optional">Recommended for cleaner rubrics</span>
+            <strong>Optional: Upload a blank quiz or saved rubric</strong>
+            <span class="optional">Skips or improves rubric drafting</span>
           </div>
-          <p class="hint">Uploading a blank copy helps Tally generate a cleaner, more accurate rubric without student handwriting getting in the way.</p>
+          <p class="hint">Upload a blank copy for cleaner rubric drafting, or attach a saved rubric <span class="fmt-pill">.json</span> to skip rubric generation completely.</p>
           <div class="blank-quiz-step1-row">
             <label class="btn btn-secondary btn-sm rc-import-label" for="step1-blank-quiz-input">
-              Upload blank quiz / key (PDF, image, .tex, or .docx)
-              <input id="step1-blank-quiz-input" type="file" accept="application/pdf,image/*,.tex,.docx" />
+              Upload blank quiz or rubric (PDF, image, .tex, .docx, .json)
+              <input id="step1-blank-quiz-input" type="file" accept="application/pdf,image/*,.tex,.docx,application/json,.json" />
             </label>
-            <span id="step1-blank-quiz-name" class="muted">No blank copy attached (Tally will use Student 1 if omitted)</span>
+            <span id="step1-blank-quiz-name" class="muted">No blank copy or rubric attached (Tally will draft one from Student 1)</span>
             <button id="step1-blank-quiz-clear-btn" class="btn btn-ghost btn-sm hidden" type="button">Remove</button>
           </div>
         </div>
@@ -252,7 +222,7 @@
       <section class="card">
         <div class="card-head-split">
           <div>
-            <h2>Draw boxes over student names</h2>
+            <h2>Redact Student Names</h2>
             <p class="hint-lg">Drag empty space to draw, drag a box to move, drag the corner to resize, or press × to remove.</p>
           </div>
           <div class="chunk-nav" aria-label="Student packet preview">
@@ -304,7 +274,7 @@
             Prepare Anonymous PDF
           </button>
           <p class="hint-lg" style="margin: 0; flex: 1; min-width: 240px;">
-            Creates <code>sanitized_&lt;name&gt;.pdf</code> and your private <code>lookup_&lt;name&gt;.csv</code> right here in your browser.
+            Black out names, replace with random identifiers
           </p>
         </div>
 
@@ -432,12 +402,12 @@
 
       <details id="resume-ocr-details" class="resume-ocr-details">
         <summary class="resume-ocr-summary">
-          Returning or testing? Load saved OCR JSON or snapshot (.zip)
+          Returning or testing? Resume from saved OCR or snapshot <span class="fmt-pill">.zip</span>
         </summary>
         <div class="resume-ocr-body">
           <div class="resume-ocr-row">
             <label class="btn btn-secondary btn-sm resume-ocr-file-label" for="resume-ocr-input">
-              Choose OCR JSON or snapshot (.zip)
+              Choose saved OCR or snapshot (.zip)
               <input id="resume-ocr-input" class="sr-only-file-input" type="file" accept="application/json,.json,application/zip,.zip" />
             </label>
             <span id="resume-ocr-status" class="resume-ocr-status">No file selected yet.</span>
@@ -466,11 +436,54 @@
     <!-- STEP 2: REVIEW & GRADE                                        -->
     <!-- ============================================================ -->
     <div id="panel-review" class="hidden" role="tabpanel" aria-labelledby="step-btn-2">
+      <section id="s2-prefs-card" class="card s2-prefs-card">
+        <details id="s2-prefs-details" class="s2-prefs-details">
+          <summary class="s2-prefs-summary">
+            <strong>Grading Style &amp; Triage</strong>
+            <span id="s2-prefs-summary-line" class="s2-prefs-summary-line">Traditional · Ready ≥80% · Almost ≥50%</span>
+          </summary>
+          <div class="s2-prefs-body">
+        <div class="pref-section" aria-label="Grading style and triage preferences">
+          <div class="pref-head">
+            <strong>Grading Style &amp; Triage <span class="optional">(saved locally, no student data)</span></strong>
+            <button id="pref-reset-btn" class="btn btn-ghost btn-xs" type="button">Reset defaults</button>
+          </div>
+          <div class="pref-grid">
+            <div class="field">
+              <label for="pref-grading-style">Grading style preset</label>
+              <select id="pref-grading-style">
+                <option value="traditional">Traditional Step-Based Points</option>
+                <option value="discrete">Discrete Partial Credit (0 / 1 / half / full)</option>
+                <option value="mastery">Mastery / Standards-Based (4 levels)</option>
+                <option value="binary">Binary / Check-off (Not yet / Met)</option>
+              </select>
+            </div>
+            <div class="field tier-field tier-ready">
+              <label for="pref-cutoff-ready"><span class="tier-dot tier-dot-ready" aria-hidden="true"></span>Ready to Roll (%)</label>
+              <input id="pref-cutoff-ready" type="number" min="0" max="100" step="1" value="80" />
+            </div>
+            <div class="field tier-field tier-almost">
+              <label for="pref-cutoff-almost"><span class="tier-dot tier-dot-almost" aria-hidden="true"></span>Almost There (%)</label>
+              <input id="pref-cutoff-almost" type="number" min="0" max="100" step="1" value="50" />
+            </div>
+          </div>
+          <div id="pref-mastery-row" class="pref-mastery-row hidden">
+            <span class="hint">Mastery labels:</span>
+            <input id="pref-mastery-0" class="mastery-input mastery-0" type="text" maxlength="24" value="Beginning" aria-label="Mastery level 1 label" />
+            <input id="pref-mastery-1" class="mastery-input mastery-1" type="text" maxlength="24" value="Progressing" aria-label="Mastery level 2 label" />
+            <input id="pref-mastery-2" class="mastery-input mastery-2" type="text" maxlength="24" value="Achieving" aria-label="Mastery level 3 label" />
+            <input id="pref-mastery-3" class="mastery-input mastery-3" type="text" maxlength="24" value="Extending" aria-label="Mastery level 4 label" />
+          </div>
+        </div>
+          </div>
+        </details>
+      </section>
+
       <!-- Live Rubric Editor + Instant Regrade / Clustering -->
       <section id="s2-rubric-card" class="card rubric-card">
         <div class="card-head-split">
           <div>
-            <h2>Rubric &amp; live grading tools</h2>
+            <h2>Adjust rubric and grading settings</h2>
             <p class="hint-lg">Edit problem points or expected answers, then regrade or group open-ended responses.</p>
           </div>
           <div class="rubric-head-right">
@@ -594,31 +607,6 @@
             <div id="grade-all-progress-fill" class="progress-fill"></div>
           </div>
         </div>
-      </section>
-
-      <!-- Quiet collapsible offline JSON fallback loader (preserved intact) -->
-      <section class="card offline-fallback-card">
-        <details class="offline-fallback-details">
-          <summary class="offline-fallback-summary">
-            <span>Already have batch JSON files?</span>
-            <small>Load saved <code>feedback.json</code> or <code>review_clusters.json</code> offline</small>
-          </summary>
-          <div class="offline-fallback-body">
-            <div class="fb-inputs-grid rc-inputs-grid">
-              <label id="rc-fb-drop" class="fb-dropzone" for="rc-fb-input">
-                <input id="rc-fb-input" type="file" accept="application/json,.json" />
-                <span class="fb-drop-title">Feedback file (<code>feedback.json</code>)</span>
-                <span id="rc-fb-name" class="fb-drop-file">Drop file here or click to choose</span>
-              </label>
-              <label id="rc-clusters-drop" class="fb-dropzone" for="rc-clusters-input">
-                <input id="rc-clusters-input" type="file" accept="application/json,.json" />
-                <span class="fb-drop-title">Answer groups (<code>review_clusters.json</code>)</span>
-                <span id="rc-clusters-name" class="fb-drop-file">Drop file here or click to choose</span>
-              </label>
-            </div>
-            <p id="rc-error" class="inline-error hidden" role="alert"></p>
-          </div>
-        </details>
       </section>
 
       <section id="s2-grade-card" class="card">
@@ -784,7 +772,7 @@
         </div>
 
         <div id="fb-preview-empty" class="empty-state" style="margin-top: 12px;">
-          Load the original PDF, lookup CSV, and feedback JSON above to preview.
+          Load the original PDF and graded results above to preview (lookup CSV optional).
         </div>
 
         <div id="fb-preview-wrap" class="fb-preview-wrap hidden" style="margin-top: 12px;">
@@ -1000,6 +988,45 @@
   </main>
 
   <footer class="container site-footer">
+    <details id="footer-downloads-details" class="footer-downloads-details">
+      <summary class="footer-downloads-summary">Downloads &amp; Troubleshooting</summary>
+      <div class="footer-downloads-body">
+        <p class="hint">Power-user exports and offline batch file loaders (all local in your browser):</p>
+        <div class="footer-downloads-actions">
+          <button id="footer-ocr-export-btn" class="btn btn-secondary btn-xs" type="button">Export OCR <span class="fmt-pill">.json</span></button>
+          <button id="footer-rubric-export-btn" class="btn btn-secondary btn-xs" type="button">Export Rubric <span class="fmt-pill">.json</span></button>
+          <button id="footer-review-export-btn" class="btn btn-secondary btn-xs" type="button">Export Review State <span class="fmt-pill">.json</span></button>
+          <button id="footer-snapshot-export-btn" class="btn btn-secondary btn-xs" type="button">Download Safe Snapshot <span class="fmt-pill">.zip</span></button>
+          <button id="footer-summary-export-btn" class="btn btn-secondary btn-xs" type="button">Export Summary <span class="fmt-pill">.json</span></button>
+        </div>
+        <div class="footer-batch-loader">
+<!-- Quiet collapsible offline JSON fallback loader (preserved intact) -->
+      <section class="card offline-fallback-card">
+        <details class="offline-fallback-details">
+          <summary class="offline-fallback-summary">
+            <span>Already have saved batch files? <span class="fmt-pill">.json</span></span>
+            <small>Load saved feedback or answer-group files offline</small>
+          </summary>
+          <div class="offline-fallback-body">
+            <div class="fb-inputs-grid rc-inputs-grid">
+              <label id="rc-fb-drop" class="fb-dropzone" for="rc-fb-input">
+                <input id="rc-fb-input" type="file" accept="application/json,.json" />
+                <span class="fb-drop-title">Feedback file (<code>feedback.json</code>)</span>
+                <span id="rc-fb-name" class="fb-drop-file">Drop file here or click to choose</span>
+              </label>
+              <label id="rc-clusters-drop" class="fb-dropzone" for="rc-clusters-input">
+                <input id="rc-clusters-input" type="file" accept="application/json,.json" />
+                <span class="fb-drop-title">Answer groups (<code>review_clusters.json</code>)</span>
+                <span id="rc-clusters-name" class="fb-drop-file">Drop file here or click to choose</span>
+              </label>
+            </div>
+            <p id="rc-error" class="inline-error hidden" role="alert"></p>
+          </div>
+        </details>
+      </section>
+        </div>
+      </div>
+    </details>
     <span>TALLY Privacy Bridge · Redaction &amp; names stay local in your browser · Anonymized work is sent for OCR &amp; grading · <button id="pilot-terms-btn" class="btn-link-inline footer-terms-btn" type="button" aria-haspopup="dialog" aria-controls="pilot-terms-modal">Pilot Disclaimer &amp; Terms</button></span>
   </footer>
 
@@ -1017,7 +1044,7 @@
           <li><strong>Troubleshooting snapshots:</strong> Exported snapshot <code>.zip</code> files exclude original PDFs, page images, student names, and API keys, though you should still avoid uploading or sharing any file that contains identifying math work or notes.</li>
           <li><strong>Pilot status (no warranty):</strong> TALLY Math Privacy Bridge is an experimental pilot tool provided &ldquo;as is&rdquo; without warranties of accuracy, availability, or fitness for a particular purpose. Do not rely on browser storage as your permanent gradebook.</li>
         </ul>
-        <p class="pilot-terms-contact">Questions or issues? Contact <a href="joechampion@boisestate.edu">joechampion@boisestate.edu</a>.</p>
+        <p class="pilot-terms-contact">Questions or issues? Contact <a href="mailto:joechampion@boisestate.edu">joechampion@boisestate.edu</a>.</p>
       </div>
       <div class="modal-foot">
         <button id="pilot-terms-close-btn" class="btn btn-primary btn-sm" type="button">Close</button>

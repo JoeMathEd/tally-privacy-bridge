@@ -1612,3 +1612,22 @@ export async function exportSummaryPdf() {
     updateSummaryControls();
   }
 }
+
+
+/**
+ * Stages the current session's graded feedback into Step 4 automatically
+ * so teachers can review or generate a summary without an extra manual click.
+ */
+
+/**
+ * Auto-populates Step 4 summary batches from the current graded session.
+ */
+export function autoPopulateSummaryFromCurrentSession() {
+  if (typeof syncCurrentSessionToSummary === 'function') {
+    syncCurrentSessionToSummary({ force: true });
+    updateSummaryControls();
+    return true;
+  }
+  updateSummaryControls();
+  return false;
+}

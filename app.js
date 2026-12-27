@@ -1,4 +1,7 @@
 import {
+  formatTeacherPrefsSummary,
+  getInitialPrefsDrawerOpen,
+  hasSavedTeacherPrefs,
   saveTeacherPrefs,
   resetTeacherPrefs } from './js/triage.js';
 import { initModeIndicator, updateNextStepHighlights } from './js/mode-indicator.js';
@@ -21,6 +24,7 @@ import {
   sumState,
 } from './js/state.js';
 import {
+  validateAndParseRubricJson,
   getClusterEditKey,
   inferMaxPointsForProblem,
   showInlineError,
@@ -83,7 +87,7 @@ import {
   updateControls,
   updateStep3InputsVisibility,
 } from './js/redaction.js';
-import { bindSummaryEvents, renderSummaryBatchList, renderClassSummary, syncCurrentSessionToSummary, updateSummaryControls } from './js/summary.js';
+import { autoPopulateSummaryFromCurrentSession, bindSummaryEvents, renderSummaryBatchList, renderClassSummary, syncCurrentSessionToSummary, updateSummaryControls } from './js/summary.js';
 import {
   addBlankRubricProblem,
   applyRawRubricJson,
@@ -98,6 +102,8 @@ import {
   runCluster,
   runDraftRubric,
   runGradeAllPages,
+  downloadSafeSnapshotZip,
+  normalizeRubricData,
   runLiveOcr,
   runRegrade,
   syncRawRubricTextarea,
@@ -497,21 +503,55 @@ export function bindEvents() {
     els.rubricGoStep3Btn.addEventListener('click', () => switchTab('feedback'));
   }
   if (els.step1BlankQuizInput) {
-    els.step1BlankQuizInput.addEventListener('change', () => {
+    els.step1BlankQuizInput.addEventListener('change', async () => {
       const f = els.step1BlankQuizInput.files?.[0] ?? null;
+      if (!f) return;
+      const isJson = String(f.name || '').toLowerCase().endsWith('.json') || f.type === 'application/json';
+      if (isJson) {
+        try {
+          const parsed = validateAndParseRubricJson(await f.text());
+          if (!parsed.ok) {
+            if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = parsed.error;
+            tallySet('oops', 'Could not read that rubric file — check the format.');
+            return;
+          }
+          liveState.rubricDraftImageFile = null;
+          liveState.rubric = normalizeRubricData(parsed.data);
+          liveState.rubricFileName = f.name;
+          liveState.rubricLoadedFromStep1 = true;
+          renderRubricEditor();
+          updateLiveControls();
+          const n = liveState.rubric.problems.length;
+          const msg = `Rubric loaded (${n} problem${n === 1 ? '' : 's'}) — will skip rubric generation`;
+          if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = msg;
+          if (els.step1BlankQuizClearBtn) els.step1BlankQuizClearBtn.classList.remove('hidden');
+          tallySet('happy', `${msg}!`);
+        } catch (err) {
+          if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = err?.message || 'Could not parse rubric file.';
+          tallySet('oops', 'Could not read that rubric file.');
+        }
+        return;
+      }
+      liveState.rubricLoadedFromStep1 = false;
       liveState.rubricDraftImageFile = f;
-      const label = f ? f.name : 'No blank copy attached (Tally will use Student 1 if omitted)';
-      if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = label;
-      if (els.rubricDraftImageName) els.rubricDraftImageName.textContent = f ? f.name : 'No file attached';
+      if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = f.name;
+      if (els.rubricDraftImageName) els.rubricDraftImageName.textContent = f.name;
       if (els.step1BlankQuizClearBtn) els.step1BlankQuizClearBtn.classList.toggle('hidden', !f);
-      if (f) tallySet('happy', `Got your blank copy (${f.name}) — I'll use it for a cleaner rubric!`);
+      tallySet('happy', `Got your blank copy (${f.name}) — I'll use it for a cleaner rubric!`);
     });
   }
   if (els.step1BlankQuizClearBtn) {
     els.step1BlankQuizClearBtn.addEventListener('click', () => {
       liveState.rubricDraftImageFile = null;
+      if (liveState.rubricLoadedFromStep1) {
+        liveState.rubric = null;
+        liveState.rubricFileName = '';
+        liveState.rubricLoadedFromStep1 = false;
+        renderRubricEditor();
+        updateLiveControls();
+      }
       if (els.step1BlankQuizInput) els.step1BlankQuizInput.value = '';
-      if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = 'No blank copy attached (Tally will use Student 1 if omitted)';
+      if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = 'No blank copy or rubric attached (Tally will draft one from Student 1)';
       if (els.rubricDraftImageName) els.rubricDraftImageName.textContent = 'No file attached';
       els.step1BlankQuizClearBtn.classList.add('hidden');
     });
@@ -583,6 +623,7 @@ hooks.onNameMatchChanged = () => {
   }
 };
 hooks.onReviewStateSaved = updateRcButtons;
+hooks.autoPopulateSummary = autoPopulateSummaryFromCurrentSession;
 hooks.restoreReviewState = (data) => {
   if (!data || typeof data !== 'object') return;
   rcState.clusterEdits = data.clusterEdits && typeof data.clusterEdits === 'object' ? data.clusterEdits : {};
@@ -616,6 +657,28 @@ hooks.updateLiveControls = updateLiveControls;
 
 function syncPrefsToDom() {
   const p = teacherPrefsState.current;
+  if (els.s2PrefsSummaryLine) {
+    const presetLabel = p.gradingStyle === 'mastery'
+      ? 'Mastery (4-level)'
+      : p.gradingStyle === 'discrete'
+        ? 'Discrete Partial'
+        : p.gradingStyle === 'binary'
+          ? 'Binary'
+          : 'Traditional';
+    els.s2PrefsSummaryLine.innerHTML = '';
+    const mkPill = (cls, text) => {
+      const s = document.createElement('span');
+      s.className = `tier-pill ${cls}`;
+      s.textContent = text;
+      return s;
+    };
+    els.s2PrefsSummaryLine.append(
+      mkPill('tier-pill-style', presetLabel),
+      mkPill('tier-pill-ready', `Ready ≥${p.triageCutoffs.ready}%`),
+      mkPill('tier-pill-almost', `Almost ≥${p.triageCutoffs.almost}%`),
+      mkPill('tier-pill-notyet', `Not Yet <${p.triageCutoffs.almost}%`),
+    );
+  }
   if (els.prefGradingStyle) els.prefGradingStyle.value = p.gradingStyle;
   if (els.prefCutoffReady) els.prefCutoffReady.value = String(p.triageCutoffs.ready);
   if (els.prefCutoffAlmost) els.prefCutoffAlmost.value = String(p.triageCutoffs.almost);
@@ -629,6 +692,9 @@ function syncPrefsToDom() {
 }
 
 function bindTeacherPrefsEvents() {
+  if (els.s2PrefsDetails) {
+    els.s2PrefsDetails.open = getInitialPrefsDrawerOpen(hasSavedTeacherPrefs());
+  }
   syncPrefsToDom();
   const persistAndRefresh = () => {
     const next = {
@@ -745,3 +811,23 @@ function bindPilotTermsModal() {
   });
 }
 bindPilotTermsModal();
+
+
+function bindFooterDownloadsDrawer() {
+  if (els.footerOcrExportBtn && els.ocrDownloadBtn) {
+    els.footerOcrExportBtn.addEventListener('click', () => els.ocrDownloadBtn.click());
+  }
+  if (els.footerRubricExportBtn) {
+    els.footerRubricExportBtn.addEventListener('click', downloadRubricJson);
+  }
+  if (els.footerReviewExportBtn) {
+    els.footerReviewExportBtn.addEventListener('click', exportReviewStateFile);
+  }
+  if (els.footerSnapshotExportBtn) {
+    els.footerSnapshotExportBtn.addEventListener('click', downloadSafeSnapshotZip);
+  }
+  if (els.footerSummaryExportBtn && els.sumExportBtn) {
+    els.footerSummaryExportBtn.addEventListener('click', () => els.sumExportBtn.click());
+  }
+}
+bindFooterDownloadsDrawer();

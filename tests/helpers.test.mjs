@@ -994,3 +994,48 @@ describe('v41.3 snapshot restore hooks import audit', () => {
     assert.ok(appSrc.includes('hooks.restoreReviewState'));
   });
 });
+
+import { shouldSkipRubricDraft } from '../js/live-workflow.js';
+import { formatTeacherPrefsSummary, getInitialPrefsDrawerOpen } from '../js/triage.js';
+import { resolveFeedbackPageMapping } from '../js/pdf-export.js';
+
+describe('v42 UX polish batch & color-coded tiers', () => {
+  it('shouldSkipRubricDraft returns true only when a rubric with problems is already loaded', () => {
+    assert.equal(shouldSkipRubricDraft(null), false);
+    assert.equal(shouldSkipRubricDraft({ problems: [] }), false);
+    assert.equal(shouldSkipRubricDraft({ problems: [{ problem_id: '1' }] }), true);
+  });
+
+  it('expands Step 2 Grading Style & Triage when no saved prefs exist and collapses to summary when saved', () => {
+    assert.equal(getInitialPrefsDrawerOpen(false), true);
+    assert.equal(getInitialPrefsDrawerOpen(true), false);
+    const summary = formatTeacherPrefsSummary({ gradingStyle: 'mastery', triageCutoffs: { ready: 85, almost: 60 } });
+    assert.match(summary, /Mastery/);
+    assert.match(summary, /85%/);
+    assert.match(summary, /60%/);
+  });
+
+  it('resolveFeedbackPageMapping allows Step 3 previews without a lookup CSV', () => {
+    const emptyMap = new Map();
+    const m1 = resolveFeedbackPageMapping({ page_id: 'STU-5478-P1', submission_id: 'STU-5478', sanitized_page_number: 1 }, 0, emptyMap, 6);
+    const m2 = resolveFeedbackPageMapping({ page_id: 'STU-5478-P2', submission_id: 'STU-5478', sanitized_page_number: 1 }, 1, emptyMap, 6);
+    assert.equal(m1.originalPageNumber, 1);
+    assert.equal(m2.originalPageNumber, 2);
+    assert.equal(m1.submissionId, 'STU-5478');
+    assert.equal(m1.usedFallback, true);
+  });
+
+  it('includes v42 header acronym/contact, Step 1/2 copy, footer drawer, and color-coded mastery/tier classes', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    assert.ok(html.includes('Triaged Assessment for Line-Level Accuracy'));
+    assert.ok(html.includes('joechampion@boisestate.edu'));
+    assert.ok(!html.includes('[your-email@institution.edu]'));
+    assert.ok(html.includes('Redact Student Names'));
+    assert.ok(html.includes('Black out names, replace with random identifiers'));
+    assert.ok(html.includes('Adjust rubric and grading settings'));
+    assert.ok(html.includes('id="s2-prefs-details"'));
+    assert.ok(html.includes('id="footer-downloads-details"'));
+    assert.ok(html.includes('mastery-0') && html.includes('mastery-3'));
+    assert.ok(html.includes('tier-dot-ready') && html.includes('tier-dot-almost'));
+  });
+});

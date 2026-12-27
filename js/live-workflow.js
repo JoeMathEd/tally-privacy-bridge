@@ -53,6 +53,14 @@ import { updateStep3InputsVisibility } from './redaction.js';
 
 export const OCR_BASE_BACKOFF_MS = 1000;
 
+/**
+ * Pure helper: returns true when a valid rubric is already loaded (e.g. from Step 1 upload),
+ * so Gemini rubric generation should be skipped.
+ */
+export function shouldSkipRubricDraft(rubricState) {
+  return Boolean(rubricState && Array.isArray(rubricState.problems) && rubricState.problems.length > 0);
+}
+
 export function sleepWithSignal(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal && signal.aborted) {
@@ -391,7 +399,7 @@ export async function runLiveOcr(opts = {}) {
     setOcrProgress(total, total, `Finished reading ${total} page${total === 1 ? '' : 's'}${totalBatches > 1 ? ` • ${totalBatches} batches` : ''}.`);
     els.ocrGoStep2Btn.classList.remove('hidden');
 
-    const hasRubricLoaded = Boolean(liveState.rubric && Array.isArray(liveState.rubric.problems) && liveState.rubric.problems.length > 0);
+    const hasRubricLoaded = shouldSkipRubricDraft(liveState.rubric);
     if (!hasRubricLoaded && liveState.sanitizedPages.length > 0) {
       showStatusBanner(
         els.ocrStatusBanner,
@@ -2000,6 +2008,9 @@ export async function runGradeAllPages() {
     updateRcProgressUI();
     renderRcProblemPills();
     renderRcClusters();
+    if (typeof hooks.autoPopulateSummary === 'function') {
+      try { hooks.autoPopulateSummary(); } catch { /* non-fatal */ }
+    }
 
     const pageCount = Array.isArray(updatedFeedback.pages) ? updatedFeedback.pages.length : liveState.ocrPages.length;
 

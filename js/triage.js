@@ -321,3 +321,33 @@ export function getGradingStylePromptNote(gradingStyle = 'traditional', masteryL
   }
   return style.promptNote;
 }
+
+
+/**
+ * Returns true when teacher preferences have previously been saved to localStorage.
+ */
+export function hasSavedTeacherPrefs() {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return Boolean(localStorage.getItem(PREFS_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pure helper: Step 2 prefs drawer opens expanded when no saved prefs exist,
+ * and collapsed to a one-line summary once saved prefs exist.
+ */
+export function getInitialPrefsDrawerOpen(hasSaved) {
+  return !Boolean(hasSaved);
+}
+
+/**
+ * Pure helper: concise one-line summary of the active grading style and triage cutoffs.
+ */
+export function formatTeacherPrefsSummary(prefs = DEFAULT_TEACHER_PREFS) {
+  const norm = normalizeTeacherPrefs(prefs);
+  const preset = GRADING_STYLE_PRESETS[norm.gradingStyle] || GRADING_STYLE_PRESETS.traditional;
+  return `${preset.shortLabel} · Ready ≥${norm.triageCutoffs.ready}% · Almost ≥${norm.triageCutoffs.almost}%`;
+}
