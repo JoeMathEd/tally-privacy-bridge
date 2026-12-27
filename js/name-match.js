@@ -4,6 +4,7 @@ import { logModeEvent } from './mode-indicator.js';
 
 import { els, fbState, hooks, nameMatchState, state } from './state.js';
 import {
+  assignDirectOrMatchedName,
   assignNameInMap,
   clearNameMap,
   csvEscape,
@@ -342,7 +343,7 @@ export function renderNameMatchCards() {
       inp.type = 'text';
       inp.className = 'nm-typeahead-input';
       inp.dataset.subId = sid;
-      inp.placeholder = nameMatchState.roster.length > 0 ? 'Type name, press Enter…' : 'Paste roster or type name…';
+      inp.placeholder = nameMatchState.roster.length > 0 ? 'Type name, press Enter…' : 'Type name & press Enter…';
       const menu = document.createElement('div');
       menu.className = 'nm-typeahead-menu hidden';
 
@@ -377,11 +378,9 @@ export function renderNameMatchCards() {
       inp.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
-          const assignedSet = getAssignedNameSet();
-          const pool = nameMatchState.roster.filter((n) => !assignedSet.has(n.toLowerCase()));
-          const top = getFuzzyRosterMatches(inp.value, pool)[0] || inp.value.trim();
-          if (top) {
-            assignNameToStudent(sid, top);
+          const res = assignDirectOrMatchedName(nameMatchState.roster, nameMatchState.assignedBySubId, sid, inp.value);
+          if (res.assignedName) {
+            nameMatchState.roster = res.nextRoster;
             renderNameMatchAll();
             setTimeout(() => focusNextUnmatchedInput(sid), 0);
           }
@@ -476,4 +475,4 @@ export function bindNameMatchEvents() {
   updateNameMatchProgress();
 }
 
-export { parseRosterText, getFuzzyRosterMatches, assignNameInMap, unassignNameInMap, clearNameMap } from './utils.js';
+export { parseRosterText, getFuzzyRosterMatches, assignNameInMap, assignDirectOrMatchedName, unassignNameInMap, clearNameMap } from './utils.js';

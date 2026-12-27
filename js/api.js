@@ -219,7 +219,7 @@ export function updateOcrCheckpointBanner() {
   els.ocrCheckpointBanner.classList.toggle('hidden', !show);
   if (show) {
     els.ocrCheckpointTitle.textContent = `Saved OCR checkpoint: ${count} of ${total} anonymous page${total === 1 ? '' : 's'}`;
-    els.ocrCheckpointText.textContent = `Sanitized SUB-xxxx JSON only (zero student names saved) · ${cp.saved_at ? new Date(cp.saved_at).toLocaleTimeString() : 'saved locally'}`;
+    els.ocrCheckpointText.textContent = `Sanitized STU-xxxx JSON only (zero student names saved) · ${cp.saved_at ? new Date(cp.saved_at).toLocaleTimeString() : 'saved locally'}`;
     if (els.ocrResumeBtn) {
       const canResume = liveState.sanitizedPages.length > 0 && liveState.sanitizedPages.length === total && count < total;
       els.ocrResumeBtn.disabled = !canResume;

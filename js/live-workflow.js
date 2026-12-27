@@ -1950,7 +1950,7 @@ export async function runGradeAllPages() {
       showStatusBanner(
         els.rubricStatusBanner,
         els.rubricStatusText,
-        `Graded all ${pageCount} page${pageCount === 1 ? '' : 's'}! Download PDFs in Step 3 right away, or click Group Similar Answers → to review faster.`,
+        `Graded all ${pageCount} page${pageCount === 1 ? '' : 's'}! Save Results in Step 3 right away, or click Group Similar Answers → to review faster.`,
         false,
       );
       tallySet('happy', 'Graded all pages! Want me to group similar answers so you can review faster?');

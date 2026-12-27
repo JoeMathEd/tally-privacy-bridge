@@ -243,3 +243,59 @@ describe('Privacy Mode Indicator helpers', () => {
     assert.equal(getActivityLog().length, 0);
   });
 });
+
+import { DEFAULT_ID_PREFIX, state } from '../js/state.js';
+import { parseLookupCsv } from '../js/utils.js';
+import { assignDirectOrMatchedName } from '../js/name-match.js';
+
+describe('Default ID prefix & SUB backward compatibility', () => {
+  it('defaults new sanitization prefix to STU', () => {
+    assert.equal(DEFAULT_ID_PREFIX, 'STU');
+    assert.equal(state.idPrefix, 'STU');
+  });
+
+  it('keeps backward compatibility when parsing lookup CSVs with legacy SUB- and new STU- IDs', () => {
+    const csv = [
+      'submission_id,page_id,original_page_number,chunk_index,page_offset,redacted_box_count',
+      'SUB-0001,SUB-0001-P1,1,0,0,1',
+      'STU-0002,STU-0002-P1,2,1,0,1',
+    ].join('\n');
+    const lookup = parseLookupCsv(csv);
+    assert.equal(lookup.get('SUB-0001-P1').submission_id, 'SUB-0001');
+    assert.equal(lookup.get('STU-0002-P1').submission_id, 'STU-0002');
+  });
+});
+
+describe('Direct-type Match Names on student cards', () => {
+  it('assigns typed names directly without a pasted roster and appends them deduplicated case-insensitively', () => {
+    const assigned = new Map();
+    let roster = [];
+
+    const r1 = assignDirectOrMatchedName(roster, assigned, 'STU-0001', 'Joseph');
+    assert.equal(r1.assignedName, 'Joseph');
+    assert.equal(r1.addedToRoster, true);
+    assert.equal(assigned.get('STU-0001'), 'Joseph');
+    roster = r1.nextRoster;
+
+    const r2 = assignDirectOrMatchedName(roster, assigned, 'STU-0002', 'Joey');
+    assert.equal(r2.assignedName, 'Joey');
+    assert.equal(r2.addedToRoster, true);
+    roster = r2.nextRoster;
+    assert.deepEqual(roster, ['Joseph', 'Joey']);
+
+    // Typing a duplicate name (different case) does not duplicate roster entry
+    const r3 = assignDirectOrMatchedName(roster, assigned, 'STU-0003', 'joey');
+    assert.equal(r3.assignedName, 'Joey');
+    assert.equal(r3.addedToRoster, false);
+    assert.equal(r3.nextRoster.length, 2);
+  });
+
+  it('prefers top fuzzy match from an existing pasted roster', () => {
+    const assigned = new Map();
+    const roster = ['Ada Lovelace', 'Grace Hopper'];
+    const r = assignDirectOrMatchedName(roster, assigned, 'STU-0001', 'grace');
+    assert.equal(r.assignedName, 'Grace Hopper');
+    assert.equal(r.addedToRoster, false);
+    assert.equal(assigned.get('STU-0001'), 'Grace Hopper');
+  });
+});

@@ -115,34 +115,34 @@
       </div>
     </section>
 
-    <!-- Calm 3-step teacher-first wizard bar -->
+    <!-- Calm 4-step teacher-first wizard bar -->
     <nav class="container wizard-nav" role="tablist" aria-label="Grading workflow steps">
       <button id="step-btn-1" class="wizard-step is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-hide">
         <span class="wizard-num">1</span>
         <span class="wizard-label">
-          <strong>Hide Names</strong>
-          <small>Black out names &amp; assign IDs</small>
+          <strong>Prep &amp; Protect</strong>
+          <small>Hide names, set rubric &amp; send</small>
         </span>
       </button>
       <button id="step-btn-2" class="wizard-step" type="button" role="tab" aria-selected="false" aria-controls="panel-review">
         <span class="wizard-num">2</span>
         <span class="wizard-label">
-          <strong>Review &amp; Score</strong>
-          <small>Grade similar answers together</small>
+          <strong>Review &amp; Grade</strong>
+          <small>Group similar answers &amp; score</small>
         </span>
       </button>
       <button id="step-btn-3" class="wizard-step" type="button" role="tab" aria-selected="false" aria-controls="panel-download">
         <span class="wizard-num">3</span>
         <span class="wizard-label">
-          <strong>Download PDFs</strong>
-          <small>Stamp feedback onto originals</small>
+          <strong>Save Results</strong>
+          <small>Preview &amp; download annotated PDFs</small>
         </span>
       </button>
       <button id="step-btn-4" class="wizard-step wizard-step--quiet" type="button" role="tab" aria-selected="false" aria-controls="panel-summary">
         <span class="wizard-num" aria-hidden="true">4</span>
         <span class="wizard-label">
-          <strong>Class Summary</strong>
-          <small>Distributions, reteach &amp; groups</small>
+          <strong>Insights &amp; Groups</strong>
+          <small>Triage, reteach topics &amp; compare</small>
         </span>
       </button>
     </nav>
@@ -167,7 +167,7 @@
     </section>
 
     <!-- ============================================================ -->
-    <!-- STEP 1: HIDE NAMES                                            -->
+    <!-- STEP 1: PREP & PROTECT                                            -->
     <!-- ============================================================ -->
     <div id="panel-hide" role="tabpanel" aria-labelledby="step-btn-1">
       <section class="card">
@@ -233,8 +233,8 @@
             <summary>Customize ID prefix</summary>
             <div class="field id-prefix-field">
               <label for="id-prefix">ID label prefix <span class="optional">(optional)</span></label>
-              <input id="id-prefix" type="text" maxlength="16" value="SUB" placeholder="SUB" />
-              <span class="hint">Example stamp: <code id="badge-preview">SUB-0482-P1</code></span>
+              <input id="id-prefix" type="text" maxlength="16" value="STU" placeholder="STU" />
+              <span class="hint">Example stamp: <code id="badge-preview">STU-0482-P1</code></span>
             </div>
           </details>
         </div>
@@ -284,7 +284,7 @@
             <div>
               <span class="hero-kicker">Names hidden — what’s next?</span>
               <h3 id="done-summary" class="hero-title">Names hidden! Anonymized pages ready.</h3>
-              <p class="hero-sub">Only anonymized <code>SUB-XXXX</code> page images leave your browser. Student names and your lookup CSV stay right here.</p>
+              <p class="hero-sub">Only anonymized <code>STU-XXXX</code> page images leave your browser. Student names and your lookup CSV stay right here.</p>
             </div>
             <div class="hero-cta-group">
               <button id="ocr-run-btn" class="btn btn-primary btn-lg hero-primary-btn" type="button" disabled>
@@ -393,7 +393,7 @@
     </div>
 
     <!-- ============================================================ -->
-    <!-- STEP 2: REVIEW & SCORE                                        -->
+    <!-- STEP 2: REVIEW & GRADE                                        -->
     <!-- ============================================================ -->
     <div id="panel-review" class="hidden" role="tabpanel" aria-labelledby="step-btn-2">
       <!-- Live Rubric Editor + Instant Regrade / Clustering -->
@@ -612,7 +612,7 @@
     </div>
 
     <!-- ============================================================ -->
-    <!-- STEP 3: DOWNLOAD PDFs                                         -->
+    <!-- STEP 3: SAVE RESULTS                                         -->
     <!-- ============================================================ -->
     <div id="panel-download" class="hidden" role="tabpanel" aria-labelledby="step-btn-3">
       <section class="card">
@@ -750,14 +750,14 @@
     </div>
 
     <!-- ============================================================ -->
-    <!-- STEP 4: CLASS SUMMARY                                         -->
+    <!-- STEP 4: INSIGHTS & GROUPS                                         -->
     <!-- ============================================================ -->
     <div id="panel-summary" class="hidden" role="tabpanel" aria-labelledby="step-btn-4">
       <section class="card">
         <div class="card-head-split">
           <div>
-            <h2>Class Summary</h2>
-            <p class="hint-lg">Compare batches, inspect per-problem score distributions, and plan reteach groups using anonymous <code>SUB-XXXX</code> data only.</p>
+            <h2>Insights &amp; Groups</h2>
+            <p class="hint-lg">Compare batches, inspect per-problem score distributions, and plan reteach groups using anonymous <code>STU-XXXX</code> data only.</p>
           </div>
           <span class="privacy-chip"><span class="dot" aria-hidden="true"></span> Student names stay local</span>
         </div>
@@ -772,7 +772,7 @@
             <button id="sum-add-current-btn" class="btn btn-secondary" type="button">
               Add current session's graded results
             </button>
-            <span id="sum-current-hint" class="hint">Auto-loaded when you open Class Summary.</span>
+            <span id="sum-current-hint" class="hint">Auto-loaded when you open Insights &amp; Groups.</span>
           </div>
         </div>
 

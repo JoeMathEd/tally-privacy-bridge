@@ -1,3 +1,4 @@
+export const DEFAULT_ID_PREFIX = 'STU';
 // TALLY Privacy Bridge v32 — Shared constants, DOM refs (Node-safe), and state.
 // All student names & crops remain strictly in RAM; never persisted or uploaded.
 
@@ -48,7 +49,7 @@ export const state = {
   numPages: 0,
 
   pagesPerSubmission: 1,
-  idPrefix: 'SUB',
+  idPrefix: 'STU',
 
   previewChunkIndex: 0, // 0-based
   clonePage1Boxes: true,

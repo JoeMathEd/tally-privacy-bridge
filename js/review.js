@@ -85,12 +85,12 @@ export function updateRcButtons() {
   if (els.rcSendToFbBtn) {
     els.rcSendToFbBtn.disabled = !canSave;
     els.rcSendToFbBtn.textContent = hasAnyEdits
-      ? 'Update student grades & go to Step 3 →'
-      : 'Go to Step 3 →';
+      ? 'Update student grades & go to Save Results →'
+      : 'Go to Save Results →';
   }
   if (hasAnyEdits && els.rcApplyStatus && els.rcApplyStatusText) {
     els.rcApplyStatusText.textContent = canSave
-      ? `Saved locally: ${editCount} group grade${editCount === 1 ? '' : 's'}, ${ovCount} student override${ovCount === 1 ? '' : 's'}. Click "Update student grades & go to Step 3 →" to apply.`
+      ? `Saved locally: ${editCount} group grade${editCount === 1 ? '' : 's'}, ${ovCount} student override${ovCount === 1 ? '' : 's'}. Click "Update student grades & go to Save Results →" to apply.`
       : `Saved locally: ${editCount} group grade${editCount === 1 ? '' : 's'}, ${ovCount} student override${ovCount === 1 ? '' : 's'}.`;
     els.rcApplyStatus.classList.remove('hidden');
   }
@@ -127,7 +127,7 @@ export function updateRcProgressUI() {
   const pct = Math.round((scoredGroups / totalGroups) * 100);
   els.rcProgressFill.style.width = `${pct}%`;
   if (left === 0) {
-    els.rcProgressSummary.textContent = `All ${totalGroups} answer groups scored! Save and move to Step 3.`;
+    els.rcProgressSummary.textContent = `All ${totalGroups} answer groups scored! Save and move to Save Results.`;
   } else {
     els.rcProgressSummary.textContent = `${scoredGroups} of ${totalGroups} groups scored (${left} left to go)`;
   }
@@ -207,7 +207,7 @@ export function buildQuickScoreValues(inferredMax) {
 export function triggerTallyForClusterScore(cluster, pointsNum, inferredMax) {
   const { left } = getClusterProgressStats();
   if (left === 0) {
-    tallySet('celebrate', 'Every answer group is scored! Ready for Step 3.');
+    tallySet('celebrate', 'Every answer group is scored! Ready for Save Results.');
     return;
   }
   const text = `${cluster?.label ?? ''} ${cluster?.summary ?? ''} ${cluster?.draft_feedback ?? ''}`.toLowerCase();

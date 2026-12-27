@@ -761,3 +761,32 @@ export function normalizeSummaryPayload(summary) {
     ai_status: String(src.ai_status ?? ''),
   };
 }
+
+/**
+ * Assign a typed or matched student name directly on a Match Names card.
+ * If an unassigned fuzzy match exists in `roster`, selects the top match;
+ * otherwise assigns the typed text directly and appends it to the returned
+ * roster copy (deduplicated case-insensitively).
+ */
+export function assignDirectOrMatchedName(roster, assignedMap, subId, rawInput) {
+  const sid = String(subId ?? '').trim();
+  const typed = String(rawInput ?? '').trim();
+  if (!sid || !typed) {
+    return { assignedName: null, addedToRoster: false, nextRoster: Array.isArray(roster) ? roster.slice() : [] };
+  }
+  const currentRoster = Array.isArray(roster) ? roster.slice() : [];
+  const assignedSet = new Set(Array.from(assignedMap.values()).map((n) => String(n).toLowerCase()));
+  const pool = currentRoster.filter((n) => !assignedSet.has(String(n).toLowerCase()));
+  const topMatch = getFuzzyRosterMatches(typed, pool)[0];
+  const existingExact = currentRoster.find((n) => String(n).toLowerCase() === typed.toLowerCase());
+  const chosen = topMatch || existingExact || typed;
+
+  let addedToRoster = false;
+  const chosenLow = chosen.toLowerCase();
+  if (!currentRoster.some((n) => String(n).toLowerCase() === chosenLow)) {
+    currentRoster.push(chosen);
+    addedToRoster = true;
+  }
+  assignNameInMap(assignedMap, sid, chosen);
+  return { assignedName: chosen, addedToRoster, nextRoster: currentRoster };
+}
