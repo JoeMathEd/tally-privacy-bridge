@@ -149,6 +149,48 @@ export function shouldShowClusterButtons(studentCount) {
   return Number(studentCount) >= 5;
 }
 
+export function buildStepCollapseSummary(kind, meta = {}) {
+  if (kind === 's1-redact') {
+    const pages = Number(meta.pages) || 0;
+    return `Names redacted · ${pages} page${pages === 1 ? '' : 's'} prepared (click to adjust)`;
+  }
+  if (kind === 's1-optional') {
+    const fileName = String(meta.fileName ?? '').trim();
+    if (meta.isRubric && fileName) return `Rubric loaded · ${fileName} (click to change)`;
+    if (fileName) return `Blank quiz attached · ${fileName} (click to change)`;
+    return 'Skips or improves rubric drafting';
+  }
+  if (kind === 's2-rubric') {
+    const count = Number(meta.problems) || 0;
+    return `Rubric & settings applied · ${count} problem${count === 1 ? '' : 's'} (click to adjust)`;
+  }
+  return '';
+}
+
+export function buildGradedCompleteMessages(pageCount, uniqueStudentCount) {
+  const p = Number(pageCount) || 0;
+  const pLabel = `${p} page${p === 1 ? '' : 's'}`;
+  if (shouldShowClusterButtons(uniqueStudentCount)) {
+    return {
+      banner: `Graded all ${pLabel}! Save Results in Step 3 right away, or click Group Similar Answers → to review faster.`,
+      tally: 'Graded all pages! Want me to group similar answers so you can review faster?',
+    };
+  }
+  return {
+    banner: `Graded all ${pLabel}! Your results are ready to review — Step 4 summary is pre-loaded.`,
+    tally: `Graded all ${pLabel}! Your results are ready to review — Step 4 summary is pre-loaded.`,
+  };
+}
+
+export function collapseStep2SetupPanels(problemCount = null) {
+  if (els.s2PrefsDetails) els.s2PrefsDetails.open = false;
+  if (els.s2RubricDetails) els.s2RubricDetails.open = false;
+  if (els.s2RubricSummaryLine) {
+    const count = problemCount ?? (Array.isArray(liveState.rubric?.problems) ? liveState.rubric.problems.length : 0);
+    els.s2RubricSummaryLine.textContent = buildStepCollapseSummary('s2-rubric', { problems: count });
+  }
+}
+
 export function updateLiveControls() {
   const hasSanitized = liveState.sanitizedPages.length > 0;
   const hasOcr = liveState.ocrPages.length > 0;
@@ -2065,6 +2107,7 @@ export async function runGradeAllPages() {
         false,
       );
       tallySet('happy', `Grouped responses across ${pCount} problem${pCount === 1 ? '' : 's'} — click a problem to review!`);
+      collapseStep2SetupPanels(Array.isArray(liveState.rubric?.problems) ? liveState.rubric.problems.length : 0);
       els.rcClustersContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else {
       setGenericProgress(
@@ -2077,13 +2120,18 @@ export async function runGradeAllPages() {
         gradeTotalSteps,
         `Done! Graded ${pageCount} page${pageCount === 1 ? '' : 's'}.`,
       );
+      const gradedMsgs = buildGradedCompleteMessages(pageCount, countUniqueOcrStudents(liveState.ocrPages));
       showStatusBanner(
         els.rubricStatusBanner,
         els.rubricStatusText,
-        `Graded all ${pageCount} page${pageCount === 1 ? '' : 's'}! Save Results in Step 3 right away, or click Group Similar Answers → to review faster.`,
+        gradedMsgs.banner,
         false,
       );
-      tallySet('happy', 'Graded all pages! Want me to group similar answers so you can review faster?');
+      tallySet('happy', gradedMsgs.tally);
+      collapseStep2SetupPanels(Array.isArray(liveState.rubric?.problems) ? liveState.rubric.problems.length : 0);
+      if (els.s2GradeCard && typeof els.s2GradeCard.scrollIntoView === 'function') {
+        els.s2GradeCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }
   } catch (err) {
     showInlineError(els.rubricError, formatApiError(err));
@@ -2276,6 +2324,10 @@ export async function runRegrade() {
     updateRcProgressUI();
     renderRcProblemPills();
     renderRcClusters();
+    if (typeof hooks.autoPopulateSummary === 'function') {
+      try { hooks.autoPopulateSummary(); } catch { /* non-fatal */ }
+    }
+    collapseStep2SetupPanels(Array.isArray(liveState.rubric?.problems) ? liveState.rubric.problems.length : 0);
 
     const pageCount = Array.isArray(updatedFeedback.pages) ? updatedFeedback.pages.length : liveState.ocrPages.length;
     showStatusBanner(
@@ -2661,6 +2713,8 @@ export function applySavedOcrAndSkip() {
     if (snap.summary && typeof hooks.restoreSummary === 'function') {
       hooks.restoreSummary(snap.summary);
       restored.push('class summary');
+    } else if (snap.feedback && typeof hooks.autoPopulateSummary === 'function') {
+      try { hooks.autoPopulateSummary(); } catch { /* non-fatal */ }
     }
 
     const goToSummary = Boolean(

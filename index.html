@@ -202,27 +202,36 @@
           <span id="presanitized-status" class="muted"></span>
         </div>
 
-        <div class="blank-quiz-step1-box">
-          <div class="blank-quiz-step1-head">
+        <details id="s1-optional-details" class="blank-quiz-step1-box s1-optional-details" open>
+          <summary class="s1-collapsible-summary blank-quiz-step1-head">
             <strong>Optional: Upload a blank quiz or saved rubric</strong>
-            <span class="optional">Skips or improves rubric drafting</span>
+            <span id="s1-optional-summary-line" class="optional">Skips or improves rubric drafting</span>
+          </summary>
+          <div class="s1-collapsible-body">
+            <p class="hint">Upload a blank copy for cleaner rubric drafting, or attach a saved rubric <span class="fmt-pill">.json</span> to skip rubric generation completely.</p>
+            <div class="blank-quiz-step1-row">
+              <label class="btn btn-secondary btn-sm rc-import-label" for="step1-blank-quiz-input">
+                Upload blank quiz or rubric (PDF, image, .tex, .docx, .json)
+                <input id="step1-blank-quiz-input" type="file" accept="application/pdf,image/*,.tex,.docx,application/json,.json" />
+              </label>
+              <span id="step1-blank-quiz-name" class="muted">No blank copy or rubric attached (Tally will draft one from Student 1)</span>
+              <button id="step1-blank-quiz-clear-btn" class="btn btn-ghost btn-sm hidden" type="button">Remove</button>
+            </div>
           </div>
-          <p class="hint">Upload a blank copy for cleaner rubric drafting, or attach a saved rubric <span class="fmt-pill">.json</span> to skip rubric generation completely.</p>
-          <div class="blank-quiz-step1-row">
-            <label class="btn btn-secondary btn-sm rc-import-label" for="step1-blank-quiz-input">
-              Upload blank quiz or rubric (PDF, image, .tex, .docx, .json)
-              <input id="step1-blank-quiz-input" type="file" accept="application/pdf,image/*,.tex,.docx,application/json,.json" />
-            </label>
-            <span id="step1-blank-quiz-name" class="muted">No blank copy or rubric attached (Tally will draft one from Student 1)</span>
-            <button id="step1-blank-quiz-clear-btn" class="btn btn-ghost btn-sm hidden" type="button">Remove</button>
-          </div>
-        </div>
+        </details>
       </section>
 
-      <section class="card">
+      <section class="card s1-redact-card">
+        <details id="s1-redact-details" class="s1-redact-details" open>
+          <summary class="s1-collapsible-summary s1-redact-summary">
+            <div class="s1-summary-title-row">
+              <h2>Redact Student Names</h2>
+              <span id="s1-redact-summary-line" class="optional">Draw boxes over student names</span>
+            </div>
+          </summary>
+          <div class="s1-collapsible-body">
         <div class="card-head-split">
           <div>
-            <h2>Redact Student Names</h2>
             <p class="hint-lg">Drag empty space to draw, drag a box to move, drag the corner to resize, or press × to remove.</p>
           </div>
           <div class="chunk-nav" aria-label="Student packet preview">
@@ -266,6 +275,8 @@
         </div>
 
         <div id="preview-grid" class="preview-grid"></div>
+          </div>
+        </details>
       </section>
 
       <section id="s1-sanitize-card" class="card">
@@ -481,19 +492,24 @@
 
       <!-- Live Rubric Editor + Instant Regrade / Clustering -->
       <section id="s2-rubric-card" class="card rubric-card">
-        <div class="card-head-split">
-          <div>
-            <h2>Adjust rubric and grading settings</h2>
-            <p class="hint-lg">Edit problem points or expected answers, then regrade or group open-ended responses.</p>
-          </div>
-          <div class="rubric-head-right">
-            <span id="rc-ocr-chip" class="ocr-memory-chip">No OCR pages loaded</span>
-            <span id="rubric-status-pill" class="api-status-pill hidden"></span>
-            <button id="rubric-toggle-btn" class="btn btn-ghost btn-sm" type="button" aria-expanded="true" aria-controls="rubric-body">
-              Hide Editor
-            </button>
-          </div>
-        </div>
+        <details id="s2-rubric-details" class="s2-rubric-details" open>
+          <summary class="s1-collapsible-summary s2-rubric-summary">
+            <div class="s1-summary-title-row">
+              <h2>Adjust rubric and grading settings</h2>
+              <span id="s2-rubric-summary-line" class="optional">Edit points or answers, then grade</span>
+            </div>
+            <div class="rubric-head-right">
+              <span id="rc-ocr-chip" class="ocr-memory-chip">No OCR pages loaded</span>
+              <span id="rubric-status-pill" class="api-status-pill hidden"></span>
+            </div>
+          </summary>
+          <div class="s1-collapsible-body">
+            <div class="card-head-split s2-rubric-subhead">
+              <p class="hint-lg" style="margin:0;">Edit problem points or expected answers, then regrade or group open-ended responses.</p>
+              <button id="rubric-toggle-btn" class="btn btn-ghost btn-sm" type="button" aria-expanded="true" aria-controls="rubric-body">
+                Hide Editor
+              </button>
+            </div>
 
         <div id="rubric-body" class="rubric-body">
           <!-- Optional AI Rubric Drafter -->
@@ -607,6 +623,8 @@
             <div id="grade-all-progress-fill" class="progress-fill"></div>
           </div>
         </div>
+          </div>
+        </details>
       </section>
 
       <section id="s2-grade-card" class="card">

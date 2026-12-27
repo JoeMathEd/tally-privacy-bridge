@@ -1622,10 +1622,22 @@ export async function exportSummaryPdf() {
 /**
  * Auto-populates Step 4 summary batches from the current graded session.
  */
+export function shouldAutoGenerateSummary({ batchCount, isRunning, hasBaseUrl } = {}) {
+  return Number(batchCount) > 0 && !isRunning && Boolean(String(hasBaseUrl ?? '').trim());
+}
+
 export function autoPopulateSummaryFromCurrentSession() {
   if (typeof syncCurrentSessionToSummary === 'function') {
     syncCurrentSessionToSummary({ force: true });
     updateSummaryControls();
+    const { baseUrl } = getApiConfig();
+    if (shouldAutoGenerateSummary({
+      batchCount: sumState.batches.length,
+      isRunning: sumState.isRunning,
+      hasBaseUrl: baseUrl,
+    })) {
+      Promise.resolve(generateClassSummary()).catch(() => { /* non-fatal */ });
+    }
     return true;
   }
   updateSummaryControls();

@@ -4351,3 +4351,47 @@ body[data-execution-mode="ai"] {
   box-shadow: none;
   border: 1px dashed var(--border, #cbd5e1);
 }
+
+
+/* v42.1: Auto-collapsing completed sub-steps */
+.s1-collapsible-summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+.s1-collapsible-summary::-webkit-details-marker {
+  display: none;
+}
+.s1-collapsible-summary::after {
+  content: '▾';
+  font-size: 0.9rem;
+  color: var(--muted, #64748b);
+  margin-left: auto;
+  transition: transform 0.15s ease;
+}
+details:not([open]) > .s1-collapsible-summary::after {
+  transform: rotate(-90deg);
+}
+.s1-summary-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+.s1-summary-title-row h2 {
+  margin: 0;
+}
+.s1-collapsible-body {
+  margin-top: 12px;
+}
+.s1-optional-details:not([open]) {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.s2-rubric-subhead {
+  margin-bottom: 10px;
+}

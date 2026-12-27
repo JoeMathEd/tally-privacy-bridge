@@ -525,6 +525,8 @@ export function bindEvents() {
           const msg = `Rubric loaded (${n} problem${n === 1 ? '' : 's'}) — will skip rubric generation`;
           if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = msg;
           if (els.step1BlankQuizClearBtn) els.step1BlankQuizClearBtn.classList.remove('hidden');
+          if (els.s1OptionalDetails) els.s1OptionalDetails.open = false;
+          if (els.s1OptionalSummaryLine) els.s1OptionalSummaryLine.textContent = `Rubric loaded · ${f.name} (click to change)`;
           tallySet('happy', `${msg}!`);
         } catch (err) {
           if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = err?.message || 'Could not parse rubric file.';
@@ -537,6 +539,8 @@ export function bindEvents() {
       if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = f.name;
       if (els.rubricDraftImageName) els.rubricDraftImageName.textContent = f.name;
       if (els.step1BlankQuizClearBtn) els.step1BlankQuizClearBtn.classList.toggle('hidden', !f);
+      if (els.s1OptionalDetails) els.s1OptionalDetails.open = false;
+      if (els.s1OptionalSummaryLine) els.s1OptionalSummaryLine.textContent = `Blank quiz attached · ${f.name} (click to change)`;
       tallySet('happy', `Got your blank copy (${f.name}) — I'll use it for a cleaner rubric!`);
     });
   }
@@ -554,6 +558,8 @@ export function bindEvents() {
       if (els.step1BlankQuizName) els.step1BlankQuizName.textContent = 'No blank copy or rubric attached (Tally will draft one from Student 1)';
       if (els.rubricDraftImageName) els.rubricDraftImageName.textContent = 'No file attached';
       els.step1BlankQuizClearBtn.classList.add('hidden');
+      if (els.s1OptionalDetails) els.s1OptionalDetails.open = true;
+      if (els.s1OptionalSummaryLine) els.s1OptionalSummaryLine.textContent = 'Skips or improves rubric drafting';
     });
   }
   if (els.fbReplaceFilesBtn) {

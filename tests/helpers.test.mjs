@@ -14,6 +14,12 @@ import {
   clearNameMap,
 } from '../js/name-match.js';
 
+import {
+  buildGradedCompleteMessages,
+  buildStepCollapseSummary,
+} from '../js/live-workflow.js';
+import { shouldAutoGenerateSummary } from '../js/summary.js';
+
 describe('formatTracksOverall', () => {
   it('formats strong, mixed, check item, boundary, and missing values without leading zeros', () => {
     assert.equal(formatTracksOverall(0.45), 'Strong (.45)');
@@ -1037,5 +1043,47 @@ describe('v42 UX polish batch & color-coded tiers', () => {
     assert.ok(html.includes('id="footer-downloads-details"'));
     assert.ok(html.includes('mastery-0') && html.includes('mastery-3'));
     assert.ok(html.includes('tier-dot-ready') && html.includes('tier-dot-almost'));
+  });
+});
+
+describe('v42.1 auto-collapse, Step 4 auto-populate & 5-student cluster copy gate', () => {
+  it('shouldAutoGenerateSummary triggers only with batches, idle state, and API baseUrl', () => {
+    assert.equal(shouldAutoGenerateSummary({ batchCount: 1, isRunning: false, hasBaseUrl: 'https://api.example.com' }), true);
+    assert.equal(shouldAutoGenerateSummary({ batchCount: 0, isRunning: false, hasBaseUrl: 'https://api.example.com' }), false);
+    assert.equal(shouldAutoGenerateSummary({ batchCount: 2, isRunning: true, hasBaseUrl: 'https://api.example.com' }), false);
+    assert.equal(shouldAutoGenerateSummary({ batchCount: 2, isRunning: false, hasBaseUrl: '   ' }), false);
+  });
+
+  it('buildGradedCompleteMessages hides group similar answers copy when < 5 unique students', () => {
+    const small = buildGradedCompleteMessages(6, 2);
+    assert.doesNotMatch(small.banner, /group similar answers/i);
+    assert.doesNotMatch(small.tally, /group similar answers/i);
+    assert.match(small.banner, /Step 4 summary is pre-loaded/i);
+
+    const four = buildGradedCompleteMessages(4, 4);
+    assert.doesNotMatch(four.banner, /group similar answers/i);
+
+    const five = buildGradedCompleteMessages(10, 5);
+    assert.match(five.banner, /Group Similar Answers/i);
+    assert.match(five.tally, /group similar answers/i);
+  });
+
+  it('buildStepCollapseSummary formats clickable summary labels for completed sub-steps', () => {
+    assert.equal(buildStepCollapseSummary('s1-redact', { pages: 6 }), 'Names redacted · 6 pages prepared (click to adjust)');
+    assert.equal(buildStepCollapseSummary('s1-redact', { pages: 1 }), 'Names redacted · 1 page prepared (click to adjust)');
+    assert.equal(buildStepCollapseSummary('s1-optional', { isRubric: true, fileName: 'quiz1_rubric.json' }), 'Rubric loaded · quiz1_rubric.json (click to change)');
+    assert.equal(buildStepCollapseSummary('s1-optional', { isRubric: false, fileName: 'blank.pdf' }), 'Blank quiz attached · blank.pdf (click to change)');
+    assert.equal(buildStepCollapseSummary('s2-rubric', { problems: 8 }), 'Rubric & settings applied · 8 problems (click to adjust)');
+  });
+
+  it('wraps Step 1 & Step 2 setup sub-steps in collapsible <details> elements', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    assert.ok(html.includes('id="s1-optional-details"'));
+    assert.ok(html.includes('id="s1-optional-summary-line"'));
+    assert.ok(html.includes('id="s1-redact-details"'));
+    assert.ok(html.includes('id="s1-redact-summary-line"'));
+    assert.ok(html.includes('id="s2-rubric-details"'));
+    assert.ok(html.includes('id="s2-rubric-summary-line"'));
+    assert.ok(html.includes('id="s2-prefs-details"'));
   });
 });

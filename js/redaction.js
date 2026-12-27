@@ -1032,6 +1032,14 @@ export async function runSanitization() {
     els.downloadCsvBtn.textContent = 'Download Lookup CSV';
     updateDownloadStepUI();
     els.doneBanner.classList.remove('hidden');
+    if (els.s1RedactDetails) els.s1RedactDetails.open = false;
+    if (els.s1RedactSummaryLine) {
+      els.s1RedactSummaryLine.textContent = `Names redacted · ${totalPages} page${totalPages === 1 ? '' : 's'} prepared (click to adjust)`;
+    }
+    if (els.s1OptionalDetails) els.s1OptionalDetails.open = false;
+    if (els.s1SanitizeCard && typeof els.s1SanitizeCard.scrollIntoView === 'function') {
+      els.s1SanitizeCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
     logModeEvent('local', `Sanitized ${liveState.sanitizedPages.length} page${liveState.sanitizedPages.length === 1 ? '' : 's'} locally (names removed)`);
     els.ocrRunBtn.focus();
     tallySet('wave', `Names hidden! Ready to read your ${totalPages} anonymized page${totalPages === 1 ? '' : 's'}.`);
