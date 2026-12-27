@@ -1,7 +1,7 @@
 // TALLY Privacy Bridge v35.1 — Live Cloud Run workflow (/ocr-page, /regrade, /cluster, /generate-rubric).
 
 import { getGradingStylePromptNote } from './triage.js';
-import { beginMode } from './mode-indicator.js';
+import { beginMode, logModeEvent } from './mode-indicator.js';
 import {
   teacherPrefsState,
   API_URL_STORAGE_KEY,
@@ -29,6 +29,7 @@ import {
   renderRubricMathPreview,
   setGenericProgress,
   setProgress,
+  parseSavedOcrJson,
   showInlineError,
   showStatusBanner,
   tallySet,
@@ -2332,5 +2333,78 @@ export async function runCluster() {
   } finally {
     liveState.isClustering = false;
     updateLiveControls();
+  }
+}
+
+
+// ============================================================
+// v38: Quiet Step 1 "Resume from saved OCR JSON" drawer
+// ============================================================
+
+let pendingResumeOcr = null;
+
+export async function handleResumeOcrFile(file) {
+  pendingResumeOcr = null;
+  if (els.resumeOcrApplyBtn) els.resumeOcrApplyBtn.disabled = true;
+  showInlineError(els.resumeOcrError, '');
+  if (!file) {
+    if (els.resumeOcrStatus) els.resumeOcrStatus.textContent = 'No file selected yet.';
+    return;
+  }
+  try {
+    const text = await file.text();
+    const res = parseSavedOcrJson(text);
+    if (!res.ok) {
+      if (els.resumeOcrStatus) els.resumeOcrStatus.textContent = 'Could not load that file.';
+      showInlineError(els.resumeOcrError, res.error);
+      return;
+    }
+    pendingResumeOcr = { ...res, fileName: file.name };
+    const pWord = res.pageCount === 1 ? 'page' : 'pages';
+    const sWord = res.studentCount === 1 ? 'student' : 'students';
+    const idsPreview = res.submissionIds.length > 0
+      ? ` (${res.submissionIds.slice(0, 6).join(', ')}${res.submissionIds.length > 6 ? ', …' : ''})`
+      : '';
+    if (els.resumeOcrStatus) {
+      els.resumeOcrStatus.textContent = `Loaded ${res.pageCount} ${pWord} · ${res.studentCount} ${sWord}${idsPreview}`;
+    }
+    if (els.resumeOcrApplyBtn) els.resumeOcrApplyBtn.disabled = false;
+  } catch (err) {
+    if (els.resumeOcrStatus) els.resumeOcrStatus.textContent = 'Could not read that file.';
+    showInlineError(els.resumeOcrError, err?.message || 'Unexpected error reading OCR JSON.');
+  }
+}
+
+export function applySavedOcrAndSkip() {
+  if (!pendingResumeOcr || !Array.isArray(pendingResumeOcr.pages) || pendingResumeOcr.pages.length === 0) {
+    return;
+  }
+  const { pages, pageCount, studentCount, fileName } = pendingResumeOcr;
+  liveState.ocrPages = pages;
+  showInlineError(els.resumeOcrError, '');
+  showStatusBanner(
+    els.rubricStatusBanner,
+    els.rubricStatusText,
+    `Loaded ${pageCount} saved OCR page${pageCount === 1 ? '' : 's'} from ${fileName || 'saved JSON'} (skipped OCR).`,
+    false,
+  );
+  updateLiveControls();
+  logModeEvent('local', `Loaded ${pageCount} saved OCR page${pageCount === 1 ? '' : 's'} (${studentCount} student${studentCount === 1 ? '' : 's'}) locally — skipped OCR`);
+  tallySet('happy', `Loaded ${pageCount} saved OCR pages — ready to draft a rubric or grade.`);
+  if (typeof hooks.switchTab === 'function') {
+    hooks.switchTab('review');
+  }
+}
+
+export function bindResumeOcrEvents() {
+  if (els.resumeOcrInput) {
+    els.resumeOcrInput.addEventListener('change', () => {
+      const file = els.resumeOcrInput.files?.[0] ?? null;
+      handleResumeOcrFile(file);
+      els.resumeOcrInput.value = '';
+    });
+  }
+  if (els.resumeOcrApplyBtn) {
+    els.resumeOcrApplyBtn.addEventListener('click', applySavedOcrAndSkip);
   }
 }

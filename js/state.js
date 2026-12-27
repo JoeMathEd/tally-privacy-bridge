@@ -6,6 +6,7 @@ export const teacherPrefsState = { current: loadTeacherPrefs() };
 
 
 export const hooks = {
+  switchTab: null,
   onNameMatchChanged: null,
   onReviewStateSaved: null,
   switchTab: null,
@@ -134,6 +135,11 @@ export const els = {
   sumCtaCount: (typeof document !== 'undefined' ? document.getElementById('sum-cta-count') : null),
   sumExportBtn: (typeof document !== 'undefined' ? document.getElementById('sum-export-btn') : null),
   sumExportPdfBtn: (typeof document !== 'undefined' ? document.getElementById('sum-export-pdf-btn') : null),
+  resumeOcrDetails: (typeof document !== 'undefined' ? document.getElementById('resume-ocr-details') : null),
+  resumeOcrInput: (typeof document !== 'undefined' ? document.getElementById('resume-ocr-input') : null),
+  resumeOcrStatus: (typeof document !== 'undefined' ? document.getElementById('resume-ocr-status') : null),
+  resumeOcrError: (typeof document !== 'undefined' ? document.getElementById('resume-ocr-error') : null),
+  resumeOcrApplyBtn: (typeof document !== 'undefined' ? document.getElementById('resume-ocr-apply-btn') : null),
   sumStatus: (typeof document !== 'undefined' ? document.getElementById('sum-status') : null),
   sumError: (typeof document !== 'undefined' ? document.getElementById('sum-error') : null),
   sumResults: (typeof document !== 'undefined' ? document.getElementById('sum-results') : null),

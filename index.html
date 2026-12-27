@@ -428,6 +428,26 @@
 
         <p id="sanitize-error" class="inline-error hidden" role="alert"></p>
       </section>
+
+      <details id="resume-ocr-details" class="resume-ocr-details">
+        <summary class="resume-ocr-summary">
+          Returning or testing? Load saved OCR JSON (skip OCR)
+        </summary>
+        <div class="resume-ocr-body">
+          <div class="resume-ocr-row">
+            <label class="btn btn-secondary btn-sm resume-ocr-file-label" for="resume-ocr-input">
+              Choose ocr_pages JSON
+              <input id="resume-ocr-input" class="sr-only-file-input" type="file" accept="application/json,.json" />
+            </label>
+            <span id="resume-ocr-status" class="resume-ocr-status">No file selected yet.</span>
+            <button id="resume-ocr-apply-btn" class="btn btn-primary btn-sm" type="button" disabled>
+              Use saved OCR &amp; skip to rubric / grading
+            </button>
+          </div>
+          <p id="resume-ocr-error" class="inline-error hidden" role="alert"></p>
+          <p class="resume-ocr-tip">Tip: you can also drop the original PDF above later if you want to stamp annotated PDFs in Step 3.</p>
+        </div>
+      </details>
     </div>
 
     <!-- ============================================================ -->

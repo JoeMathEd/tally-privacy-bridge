@@ -99,6 +99,7 @@ import {
   runLiveOcr,
   runRegrade,
   syncRawRubricTextarea,
+  bindResumeOcrEvents,
   updateLiveControls,
 } from './js/live-workflow.js';
 
@@ -641,7 +642,9 @@ function bindTeacherPrefsEvents() {
 initModeIndicator();
 bindTeacherPrefsEvents();
 bindSummaryEvents();
+hooks.switchTab = switchTab;
 bindNameMatchEvents();
+bindResumeOcrEvents();
 initApiSettings();
 loadReviewStateFromStorage();
 if (window.TallyCompanion && els.tallyMount) {

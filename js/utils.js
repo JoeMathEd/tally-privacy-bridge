@@ -790,3 +790,69 @@ export function assignDirectOrMatchedName(roster, assignedMap, subId, rawInput) 
   assignNameInMap(assignedMap, sid, chosen);
   return { assignedName: chosen, addedToRoster, nextRoster: currentRoster };
 }
+
+
+/**
+ * Parse and validate a saved OCR JSON payload (ocr_pages_*.json or bare array).
+ * Never throws: returns { ok: true, pages, pageCount, submissionIds, studentCount }
+ * or { ok: false, error }.
+ */
+export function parseSavedOcrJson(rawText) {
+  const text = String(rawText ?? '').trim();
+  if (!text) {
+    return { ok: false, error: 'The selected file is empty.' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    return { ok: false, error: `Invalid JSON: ${err?.message || 'could not parse file.'}` };
+  }
+
+  const rawPages = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.ocr_pages)
+      ? parsed.ocr_pages
+      : Array.isArray(parsed?.pages)
+        ? parsed.pages
+        : null;
+
+  if (!rawPages || rawPages.length === 0) {
+    return {
+      ok: false,
+      error: 'Expected a JSON array of pages or an object with a non-empty ocr_pages array.',
+    };
+  }
+
+  const normalizedPages = [];
+  const subSet = new Set();
+
+  for (let i = 0; i < rawPages.length; i += 1) {
+    const item = rawPages[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: `Page entry #${i + 1} is not a valid object.` };
+    }
+    const pageId = String(item.page_id ?? item.page_id_detected ?? '').trim();
+    let subId = String(item.submission_id ?? '').trim();
+    if (!subId && pageId) {
+      subId = pageId.replace(/-P\d+$/i, '') || pageId;
+    }
+    if (subId) {
+      subSet.add(subId);
+    }
+    const copy = subId && !item.submission_id ? { ...item, submission_id: subId } : { ...item };
+    if (pageId && !copy.page_id) {
+      copy.page_id = pageId;
+    }
+    normalizedPages.push(copy);
+  }
+
+  const submissionIds = Array.from(subSet);
+  return {
+    ok: true,
+    pages: normalizedPages,
+    pageCount: normalizedPages.length,
+    submissionIds,
+    studentCount: submissionIds.length,
+  };
+}

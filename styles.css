@@ -3954,3 +3954,78 @@ body[data-execution-mode="ai"] .privacy-mode-topbar {
 #sum-export-pdf-btn {
   font-weight: 700;
 }
+
+
+/* ============================================================ */
+/* v38: Quiet Step 1 "Resume from saved OCR JSON" drawer        */
+/* ============================================================ */
+
+.resume-ocr-details {
+  margin-top: 12px;
+  border: 1px dashed var(--border-strong, #cbd5e1);
+  border-radius: 10px;
+  background: transparent;
+  padding: 0;
+}
+
+.resume-ocr-summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 10px 14px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-muted, #64748b);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.resume-ocr-summary::-webkit-details-marker {
+  display: none;
+}
+
+.resume-ocr-summary::before {
+  content: '\25B8';
+  font-size: 0.78rem;
+  transition: transform 140ms ease;
+}
+
+.resume-ocr-details[open] .resume-ocr-summary::before {
+  transform: rotate(90deg);
+}
+
+.resume-ocr-summary:hover {
+  color: var(--text);
+}
+
+.resume-ocr-body {
+  padding: 2px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.resume-ocr-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.resume-ocr-file-label {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.resume-ocr-status {
+  font-size: 0.84rem;
+  color: var(--text-muted, #475569);
+  flex: 1 1 180px;
+}
+
+.resume-ocr-tip {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-muted, #64748b);
+}

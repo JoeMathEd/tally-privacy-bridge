@@ -491,3 +491,51 @@ describe('v37 Class Summary PDF sanitizer & Step 4 layout', () => {
   });
 
 });
+
+import { parseSavedOcrJson } from '../js/utils.js';
+
+describe('v38 parseSavedOcrJson (quiet Step 1 resume drawer)', () => {
+  it('parses { ocr_pages: [...] } with STU-5348-P1/P2/P3 and STU-5340-P1/P2/P3 into 6 pages and 2 students', () => {
+    const payload = {
+      schema_version: '1.0',
+      ocr_pages: [
+        { page_id: 'STU-5348-P1', sanitized_page_number: 1 },
+        { page_id: 'STU-5348-P2', sanitized_page_number: 1 },
+        { page_id: 'STU-5348-P3', sanitized_page_number: 1 },
+        { page_id: 'STU-5340-P1', sanitized_page_number: 1 },
+        { page_id: 'STU-5340-P2', sanitized_page_number: 1 },
+        { page_id: 'STU-5340-P3', sanitized_page_number: 1 },
+      ],
+    };
+    const res = parseSavedOcrJson(JSON.stringify(payload));
+    assert.equal(res.ok, true);
+    assert.equal(res.pageCount, 6);
+    assert.equal(res.studentCount, 2);
+    assert.deepEqual(res.submissionIds, ['STU-5348', 'STU-5340']);
+    assert.equal(res.pages[0].submission_id, 'STU-5348');
+    assert.equal(res.pages[3].submission_id, 'STU-5340');
+  });
+
+  it('parses bare array [...] payloads with legacy SUB- IDs intact', () => {
+    const arr = [
+      { page_id: 'SUB-1001-P1', text: 'x = 2' },
+      { page_id: 'SUB-1001-P2', text: 'y = 4' },
+      { page_id_detected: 'SUB-1002-P1', text: 'x = 5' },
+    ];
+    const res = parseSavedOcrJson(JSON.stringify(arr));
+    assert.equal(res.ok, true);
+    assert.equal(res.pageCount, 3);
+    assert.equal(res.studentCount, 2);
+    assert.deepEqual(res.submissionIds, ['SUB-1001', 'SUB-1002']);
+    assert.equal(res.pages[2].page_id, 'SUB-1002-P1');
+    assert.equal(res.pages[2].submission_id, 'SUB-1002');
+  });
+
+  it('returns clean error objects for invalid or empty JSON without throwing', () => {
+    assert.equal(parseSavedOcrJson('').ok, false);
+    assert.equal(parseSavedOcrJson('{not json').ok, false);
+    assert.equal(parseSavedOcrJson('{}').ok, false);
+    assert.equal(parseSavedOcrJson('{"ocr_pages": []}').ok, false);
+    assert.equal(parseSavedOcrJson('["bad"]').ok, false);
+  });
+});
