@@ -982,3 +982,15 @@ describe('v41.2 Step 3 preview annotation destructuring fix', () => {
     assert.ok(previewBody.includes("iconType === 'cross'"));
   });
 });
+
+describe('v41.3 snapshot restore hooks import audit', () => {
+  it('exports renderRcProblemPills from js/review.js and imports it in app.js', () => {
+    const revSrc = readFileSync(new URL('../js/review.js', import.meta.url), 'utf8');
+    const appSrc = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+    assert.match(revSrc, /export\s+function\s+renderRcProblemPills\b/);
+    const reviewImportMatch = appSrc.match(/import\s+\{([^}]+)\}\s+from\s+['"]\.\/js\/review\.js['"]/);
+    assert.ok(reviewImportMatch, 'Expected app.js to import from ./js/review.js');
+    assert.ok(reviewImportMatch[1].includes('renderRcProblemPills'), 'Expected app.js to import renderRcProblemPills');
+    assert.ok(appSrc.includes('hooks.restoreReviewState'));
+  });
+});

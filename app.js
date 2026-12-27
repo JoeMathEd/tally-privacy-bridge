@@ -59,6 +59,7 @@ import {
   handleRcFbSelected,
   importReviewStateFile,
   renderRcClusters,
+  renderRcProblemPills,
   sendMergedFeedbackToTab2,
   triggerTallyForClusterScore,
   updateRcButtons,
