@@ -834,11 +834,6 @@
             <input id="sum-show-names" type="checkbox" checked />
             <span>Show student names (local only)</span>
           </label>
-          <div class="sum-controls-actions">
-            <button id="sum-export-btn" class="btn btn-secondary" type="button" disabled>
-              Export Summary JSON
-            </button>
-          </div>
         </div>
 
         <div class="sum-cta-panel">
@@ -867,28 +862,6 @@
           <div id="sum-triage-grid" class="sum-triage-grid"></div>
         </section>
 
-        <section class="card">
-          <h3>Overall Summary</h3>
-          <div id="sum-kpi-strip" class="sum-kpi-grid"></div>
-        </section>
-
-        <section id="sum-batch-compare-card" class="card hidden">
-          <h3>Batch Comparison <span class="optional">(0%–100% scale · min–max whisker, Q1–Q3 box, median tick, mean dot)</span></h3>
-          <div id="sum-batch-compare-plot" class="sum-batch-plot"></div>
-        </section>
-
-        <section id="sum-distributions-card" class="card">
-          <div class="card-head-split">
-            <h3>Per-Problem Score Distributions</h3>
-            <div id="sum-dist-legend" class="sum-legend"></div>
-          </div>
-          <div id="sum-distributions-wrap" class="sum-dist-wrap"></div>
-        </section>
-
-        <section id="sum-reteach-card" class="card">
-          <h3>Suggested Reteach Topics</h3>
-          <div id="sum-reteach-wrap" class="sum-reteach-wrap"></div>
-        </section>
 
         <details id="nm-drawer-details" class="card nm-drawer-details">
           <summary id="nm-drawer-summary" class="nm-drawer-summary">
@@ -931,6 +904,30 @@
           </div>
         </details>
 
+
+        <section class="card">
+          <h3>Overall Summary</h3>
+          <div id="sum-kpi-strip" class="sum-kpi-grid"></div>
+        </section>
+
+        <section id="sum-batch-compare-card" class="card hidden">
+          <h3>Batch Comparison <span class="optional">(0%–100% scale · min–max whisker, Q1–Q3 box, median tick, mean dot)</span></h3>
+          <div id="sum-batch-compare-plot" class="sum-batch-plot"></div>
+        </section>
+
+        <section id="sum-distributions-card" class="card">
+          <div class="card-head-split">
+            <h3>Per-Problem Score Distributions</h3>
+            <div id="sum-dist-legend" class="sum-legend"></div>
+          </div>
+          <div id="sum-distributions-wrap" class="sum-dist-wrap"></div>
+        </section>
+
+        <section id="sum-reteach-card" class="card">
+          <h3>Suggested Reteach Topics</h3>
+          <div id="sum-reteach-wrap" class="sum-reteach-wrap"></div>
+        </section>
+
         <section id="sum-groups-card" class="card">
           <div class="card-head-split">
             <h3>Student Groups</h3>
@@ -945,6 +942,21 @@
             <span class="muted">Rows sorted by group, then total score · Hover any cell for exact score</span>
           </div>
           <div id="sum-heatmap-wrap" class="sum-heatmap-wrap"></div>
+        </section>
+
+        <section class="card sum-export-panel" aria-label="Download class summary">
+          <div class="sum-export-copy">
+            <strong>Save or share this summary</strong>
+            <p class="hint">Generated 100% locally in your browser — names are only included if you checked "Show student names (local only)".</p>
+          </div>
+          <div class="sum-export-actions">
+            <button id="sum-export-pdf-btn" class="btn btn-primary" type="button" disabled>
+              Download Summary PDF
+            </button>
+            <button id="sum-export-btn" class="btn btn-secondary" type="button" disabled>
+              Export Summary JSON
+            </button>
+          </div>
         </section>
       </div>
     </div>

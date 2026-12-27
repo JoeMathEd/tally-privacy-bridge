@@ -1,8 +1,8 @@
 import { DEFAULT_TRIAGE_TIERS, bucketStudentsByTriage, normalizeTriageCutoffs } from './triage.js';
-import { beginMode } from './mode-indicator.js';
+import { beginMode, logModeEvent } from './mode-indicator.js';
 // TALLY Privacy Bridge v32 — Step 4 Class Summary (anonymized POST /summarize).
 
-import { els, fbState, rcState, sumState, teacherPrefsState } from './state.js';
+import { els, fbState, rcState, state, sumState, teacherPrefsState } from './state.js';
 import {
   fmtPct,
   fmtStat,
@@ -63,6 +63,10 @@ export function updateSummaryControls() {
   els.sumGenerateBtn.textContent = sumState.isRunning ? 'Generating…' : 'Generate Summary';
   if (els.sumExportBtn) {
     els.sumExportBtn.disabled = !sumState.lastSummary;
+  }
+  if (els.sumExportPdfBtn) {
+    els.sumExportPdfBtn.disabled = !sumState.lastSummary || Boolean(sumState.isExportingPdf);
+    els.sumExportPdfBtn.textContent = sumState.isExportingPdf ? 'Building PDF…' : 'Download Summary PDF';
   }
 }
 
@@ -912,6 +916,9 @@ export function bindSummaryEvents() {
   if (els.sumExportBtn) {
     els.sumExportBtn.addEventListener('click', exportSummaryJson);
   }
+  if (els.sumExportPdfBtn) {
+    els.sumExportPdfBtn.addEventListener('click', exportSummaryPdf);
+  }
   if (els.sumShowNames) {
     els.sumShowNames.addEventListener('change', () => {
       if (sumState.lastSummary) renderClassSummary(sumState.lastSummary);
@@ -1029,5 +1036,551 @@ export function renderSummaryTriage(summary, nameMap) {
     }
     col.appendChild(chips);
     els.sumTriageGrid.appendChild(col);
+  }
+}
+
+
+// ============================================================
+// v37: Local-only Class Summary PDF Exporter (pdf-lib)
+// ============================================================
+
+export function sanitizePdfText(text) {
+  return String(text ?? '')
+    .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+    .replace(/[\u2013\u2014\u2015\u2212]/g, '-')
+    .replace(/\u2026/g, '...')
+    .replace(/\u2022/g, '*')
+    .replace(/\u00B7/g, '-')
+    .replace(/\u2265/g, '>=')
+    .replace(/\u2264/g, '<=')
+    .replace(/\u2192/g, '->')
+    .replace(/\u2190/g, '<-')
+    .replace(/\u00D7/g, 'x')
+    .replace(/\u00F7/g, '/')
+    .replace(/\u2713|\u2714/g, 'OK')
+    .replace(/\u00A0/g, ' ')
+    .replace(/[^\x20-\x7E\xA1-\xFF]/g, '');
+}
+
+function wrapPdfLines(font, text, size, maxWidth) {
+  const safe = sanitizePdfText(text).replace(/\s+/g, ' ').trim();
+  if (!safe) return [];
+  const words = safe.split(' ');
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const candidate = line ? `${line} ${w}` : w;
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth || !line) {
+      line = candidate;
+    } else {
+      lines.push(line);
+      line = w;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function hexToRgbTuple(hex, fallback = [0.28, 0.33, 0.41]) {
+  const m = String(hex ?? '').trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return fallback;
+  const n = parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+async function fetchTriageStickerBytes(assetPath) {
+  if (!assetPath || typeof fetch !== 'function') return null;
+  try {
+    const resp = await fetch(assetPath);
+    if (!resp.ok) return null;
+    return await resp.arrayBuffer();
+  } catch {
+    return null;
+  }
+}
+
+export async function exportSummaryPdf() {
+  const summary = sumState.lastSummary;
+  if (!summary || sumState.isExportingPdf) return;
+
+  const PDFLib = state.pdfLib || (typeof window !== 'undefined' ? window.PDFLib : null);
+  if (!PDFLib || !PDFLib.PDFDocument) {
+    showInlineError(els.sumError, 'PDF library (pdf-lib) is not loaded yet. Please wait a moment and try again.');
+    return;
+  }
+
+  sumState.isExportingPdf = true;
+  showInlineError(els.sumError, '');
+  updateSummaryControls();
+
+  try {
+    const { PDFDocument, StandardFonts, rgb } = PDFLib;
+    const pdfDoc = await PDFDocument.create();
+    const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+    const PAGE_W = 612;
+    const PAGE_H = 792;
+    const MARGIN = 40;
+    const CONTENT_W = PAGE_W - MARGIN * 2;
+    const BOTTOM = 42;
+
+    const norm = normalizeSummaryPayload(summary);
+    const nameMap = getLocalStudentNameMap();
+    const showLocalNames = Boolean(els.sumShowNames?.checked && nameMap.size > 0);
+    const fileName = showLocalNames ? 'class_summary_named_local.pdf' : 'class_summary_anonymous.pdf';
+    const cutoffs = normalizeTriageCutoffs(teacherPrefsState.current?.triageCutoffs);
+
+    const colInk = rgb(0.07, 0.09, 0.15);
+    const colMuted = rgb(0.39, 0.45, 0.55);
+    const colBorder = rgb(0.82, 0.86, 0.90);
+    const colTeal = rgb(0.06, 0.46, 0.43);
+    const colSoftBg = rgb(0.96, 0.98, 0.99);
+
+    let page = pdfDoc.addPage([PAGE_W, PAGE_H]);
+    let y = PAGE_H - MARGIN;
+
+    const newPage = () => {
+      page = pdfDoc.addPage([PAGE_W, PAGE_H]);
+      y = PAGE_H - MARGIN;
+    };
+
+    const ensureSpace = (needed) => {
+      if (y - needed < BOTTOM) newPage();
+    };
+
+    const drawSectionTitle = (titleText) => {
+      ensureSpace(34);
+      y -= 6;
+      const safe = sanitizePdfText(titleText);
+      page.drawText(safe, { x: MARGIN, y: y - 11, size: 12, font: fontBold, color: colInk });
+      y -= 17;
+      page.drawLine({
+        start: { x: MARGIN, y },
+        end: { x: MARGIN + CONTENT_W, y },
+        thickness: 0.75,
+        color: colBorder,
+      });
+      y -= 10;
+    };
+
+    // 1. Header Band
+    const batchText = norm.batch_labels.length > 0 ? norm.batch_labels.join(', ') : 'Current Class';
+    const nStudents = norm.overall.n_students || 0;
+    const todayStr = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+    const privacyTag = showLocalNames ? 'Local Names Included' : 'Anonymous';
+
+    const headerH = 58;
+    page.drawRectangle({
+      x: MARGIN,
+      y: y - headerH,
+      width: CONTENT_W,
+      height: headerH,
+      color: rgb(0.05, 0.36, 0.34),
+    });
+    page.drawText(sanitizePdfText('TALLY Class Summary'), {
+      x: MARGIN + 14,
+      y: y - 24,
+      size: 16,
+      font: fontBold,
+      color: rgb(1, 1, 1),
+    });
+    const metaLine = sanitizePdfText(`${batchText}  |  ${nStudents} student${nStudents === 1 ? '' : 's'}  |  ${todayStr}`);
+    page.drawText(metaLine, {
+      x: MARGIN + 14,
+      y: y - 43,
+      size: 9.2,
+      font: fontRegular,
+      color: rgb(0.85, 0.96, 0.94),
+    });
+
+    const tagSafe = sanitizePdfText(privacyTag);
+    const tagW = fontBold.widthOfTextAtSize(tagSafe, 8.2) + 14;
+    const tagBg = showLocalNames ? rgb(0.99, 0.90, 0.70) : rgb(0.80, 0.96, 0.93);
+    const tagFg = showLocalNames ? rgb(0.57, 0.25, 0.05) : rgb(0.04, 0.35, 0.32);
+    page.drawRectangle({
+      x: MARGIN + CONTENT_W - tagW - 14,
+      y: y - 34,
+      width: tagW,
+      height: 18,
+      color: tagBg,
+    });
+    page.drawText(tagSafe, {
+      x: MARGIN + CONTENT_W - tagW - 7,
+      y: y - 28,
+      size: 8.2,
+      font: fontBold,
+      color: tagFg,
+    });
+    y -= headerH + 14;
+
+    // 2. Student Triage (3 buckets)
+    drawSectionTitle(`Student Triage (Ready >=${cutoffs.ready}% | Almost ${cutoffs.almost}-${Math.max(0, cutoffs.ready - 1)}% | Not Yet <${cutoffs.almost}%)`);
+    const studentsForTriage = extractStudentsForTriage(summary);
+    const buckets = bucketStudentsByTriage(studentsForTriage, cutoffs);
+    const totalTriaged = studentsForTriage.length || 1;
+    const tierOrder = ['ready', 'almost', 'notyet'];
+    const gap = 10;
+    const colW = (CONTENT_W - gap * 2) / 3;
+
+    const embeddedStickers = new Map();
+    for (const tk of tierOrder) {
+      const tier = DEFAULT_TRIAGE_TIERS[tk];
+      if (!tier) continue;
+      const bytes = await fetchTriageStickerBytes(tier.asset);
+      if (bytes) {
+        try {
+          embeddedStickers.set(tk, await pdfDoc.embedPng(bytes));
+        } catch {
+          embeddedStickers.set(tk, null);
+        }
+      } else {
+        embeddedStickers.set(tk, null);
+      }
+    }
+
+    const bucketLines = {};
+    let maxLines = 1;
+    for (const tk of tierOrder) {
+      const list = buckets[tk] || [];
+      const labels = list.map((st) => {
+        const d = formatStudentDisplayId(st.id, nameMap);
+        return st.pct !== null ? `${d.text} (${Math.round(st.pct)}%)` : d.text;
+      });
+      const joined = labels.length > 0 ? labels.join(', ') : 'None in this tier';
+      const wrapped = wrapPdfLines(fontRegular, joined, 8, colW - 14);
+      bucketLines[tk] = wrapped;
+      if (wrapped.length > maxLines) maxLines = wrapped.length;
+    }
+    const cardH = Math.max(82, 46 + maxLines * 10.5 + 10);
+    ensureSpace(cardH + 10);
+
+    tierOrder.forEach((tk, idx) => {
+      const tier = DEFAULT_TRIAGE_TIERS[tk];
+      if (!tier) return;
+      const x = MARGIN + idx * (colW + gap);
+      const list = buckets[tk] || [];
+      const pct = Math.round((list.length / totalTriaged) * 100);
+      const bg = hexToRgbTuple(tier.bg, [0.97, 0.98, 0.99]);
+      const bd = hexToRgbTuple(tier.border, [0.82, 0.86, 0.90]);
+      const fg = hexToRgbTuple(tier.color, [0.07, 0.09, 0.15]);
+
+      page.drawRectangle({
+        x,
+        y: y - cardH,
+        width: colW,
+        height: cardH,
+        color: rgb(bg[0], bg[1], bg[2]),
+        borderColor: rgb(bd[0], bd[1], bd[2]),
+        borderWidth: 0.9,
+      });
+
+      const sticker = embeddedStickers.get(tk);
+      let textX = x + 8;
+      if (sticker) {
+        page.drawImage(sticker, { x: x + 7, y: y - 34, width: 26, height: 26 });
+        textX = x + 38;
+      } else {
+        page.drawRectangle({ x: x + 7, y: y - 28, width: 10, height: 10, color: rgb(fg[0], fg[1], fg[2]) });
+        textX = x + 22;
+      }
+      page.drawText(sanitizePdfText(tier.label), {
+        x: textX,
+        y: y - 18,
+        size: 9.2,
+        font: fontBold,
+        color: rgb(fg[0], fg[1], fg[2]),
+      });
+      page.drawText(sanitizePdfText(`${list.length} student${list.length === 1 ? '' : 's'} (${pct}%)`), {
+        x: textX,
+        y: y - 30,
+        size: 7.8,
+        font: fontRegular,
+        color: colMuted,
+      });
+
+      let ly = y - 47;
+      for (const line of bucketLines[tk]) {
+        page.drawText(line, { x: x + 8, y: ly, size: 7.8, font: fontRegular, color: colInk });
+        ly -= 10.5;
+      }
+    });
+    y -= cardH + 14;
+
+    // 3. Overall Summary KPIs
+    drawSectionTitle('Overall Summary');
+    const ov = norm.overall;
+    const meanPct = (ov.mean !== null && ov.max_possible) ? ` (${Math.round((ov.mean / ov.max_possible) * 100)}%)` : '';
+    const meanSub = ov.max_possible ? `of ${fmtStat(ov.max_possible, 2)} pts${meanPct}` : '';
+    const qSub = (ov.q1 !== null && ov.q3 !== null) ? `Q1-Q3: ${fmtStat(ov.q1, 2)}-${fmtStat(ov.q3, 2)}` : '';
+    const kpis = [
+      { label: 'STUDENTS', val: String(ov.n_students), sub: '' },
+      { label: 'MEAN', val: fmtStat(ov.mean, 2), sub: meanSub },
+      { label: 'MEDIAN', val: fmtStat(ov.median, 2), sub: qSub },
+      { label: 'IQR', val: fmtStat(ov.iqr, 2), sub: '' },
+      { label: 'SD', val: fmtStat(ov.sd, 2), sub: '' },
+      { label: 'FLAGGED', val: String(ov.n_review_flagged), sub: '' },
+    ];
+    const kGap = 6;
+    const kW = (CONTENT_W - kGap * (kpis.length - 1)) / kpis.length;
+    const kH = 44;
+    ensureSpace(kH + 10);
+    kpis.forEach((k, idx) => {
+      const kx = MARGIN + idx * (kW + kGap);
+      page.drawRectangle({
+        x: kx,
+        y: y - kH,
+        width: kW,
+        height: kH,
+        color: colSoftBg,
+        borderColor: colBorder,
+        borderWidth: 0.7,
+      });
+      page.drawText(sanitizePdfText(k.label), { x: kx + 6, y: y - 12, size: 6.8, font: fontBold, color: colMuted });
+      page.drawText(sanitizePdfText(k.val), { x: kx + 6, y: y - 27, size: 12.5, font: fontBold, color: colInk });
+      if (k.sub) {
+        page.drawText(sanitizePdfText(k.sub), { x: kx + 6, y: y - 38, size: 6.4, font: fontRegular, color: colMuted });
+      }
+    });
+    y -= kH + 14;
+
+    // 4. Per-Problem Score Distributions
+    drawSectionTitle('Per-Problem Score Distributions');
+    if (norm.problemSummaries.length === 0) {
+      page.drawText('No per-problem distribution data returned.', { x: MARGIN, y: y - 10, size: 8.8, font: fontRegular, color: colMuted });
+      y -= 18;
+    } else {
+      for (const item of norm.problemSummaries) {
+        ensureSpace(34);
+        const label = sanitizePdfText(`P${item.problem_label}`);
+        const maxPts = Number(item.max_points ?? 1) || 1;
+        const obs = item.n_observed !== undefined ? `n=${item.n_observed}` : 'n=-';
+        const meanVal = item.mean_score ?? item.mean ?? null;
+        const medVal = item.median_score ?? item.median ?? null;
+        const pctVal = (meanVal !== null && Number.isFinite(Number(meanVal))) ? `${Math.round((Number(meanVal) / maxPts) * 100)}%` : '-';
+        const tracks = formatTracksOverall(item.tracks_overall_raw);
+        const tracksTxt = tracks && tracks.text ? tracks.text : '-';
+
+        page.drawText(label, { x: MARGIN, y: y - 10, size: 9, font: fontBold, color: colInk });
+        page.drawText(sanitizePdfText(`${fmtStat(maxPts, 2)} pts | ${obs}`), {
+          x: MARGIN,
+          y: y - 21,
+          size: 7.2,
+          font: fontRegular,
+          color: colMuted,
+        });
+
+        // Stacked vector bar
+        let dist = [];
+        if (Array.isArray(item.score_counts)) {
+          dist = item.score_counts.map((d) => ({ score: Number(d.points ?? d.score ?? 0), count: Number(d.count ?? 0) }));
+        } else if (Array.isArray(item.distribution)) {
+          dist = item.distribution.map((d) => ({ score: Number(d.points ?? d.score ?? 0), count: Number(d.count ?? 0) }));
+        } else if (item.score_counts && typeof item.score_counts === 'object') {
+          dist = Object.entries(item.score_counts).map(([score, count]) => ({ score: Number(score), count: Number(count) }));
+        }
+        dist.sort((a, b) => a.score - b.score);
+        const totalCnt = dist.reduce((a, d) => a + (d.count || 0), 0) || 0;
+
+        const barX = MARGIN + 78;
+        const barW = 205;
+        const barH = 14;
+        page.drawRectangle({ x: barX, y: y - 18, width: barW, height: barH, color: rgb(0.93, 0.95, 0.97), borderColor: colBorder, borderWidth: 0.5 });
+        if (totalCnt > 0) {
+          let bx = barX;
+          for (const d of dist) {
+            if (!d.count) continue;
+            const segW = (d.count / totalCnt) * barW;
+            const prop = Math.max(0, Math.min(1, d.score / maxPts));
+            const c = hexToRgbTuple(propToColor(prop), [0.16, 0.62, 0.56]);
+            page.drawRectangle({ x: bx, y: y - 18, width: segW, height: barH, color: rgb(c[0], c[1], c[2]) });
+            bx += segW;
+          }
+        }
+
+        const statsStr = sanitizePdfText(`Mean ${fmtStat(meanVal, 2)} | Med ${fmtStat(medVal, 2)} | ${pctVal} | Tracks: ${tracksTxt}`);
+        page.drawText(statsStr, { x: barX + barW + 10, y: y - 14, size: 7.5, font: fontRegular, color: colInk });
+        y -= 29;
+      }
+      y -= 4;
+    }
+
+    // 5. Suggested Reteach Topics
+    drawSectionTitle('Suggested Reteach Topics');
+    if (norm.recommendations.length === 0) {
+      const msg = norm.ai_status === 'skipped'
+        ? 'AI reteach suggestions were skipped for this run.'
+        : 'No reteach recommendations returned.';
+      page.drawText(sanitizePdfText(msg), { x: MARGIN, y: y - 10, size: 8.6, font: fontRegular, color: colMuted });
+      y -= 18;
+    } else {
+      for (const rec of norm.recommendations) {
+        const titleTxt = sanitizePdfText(rec.topic ?? rec.title ?? 'Reteach Focus');
+        const prio = sanitizePdfText(String(rec.priority ?? 'medium').toUpperCase());
+        const probs = Array.isArray(rec.problem_labels ?? rec.problems) ? (rec.problem_labels ?? rec.problems) : [];
+        const probsStr = probs.length > 0 ? `Problems: ${probs.map((p) => `P${String(p).replace(/^problem\s+/i, '')}`).join(', ')}` : '';
+        const evLines = rec.evidence_summary ?? rec.evidence ? wrapPdfLines(fontRegular, rec.evidence_summary ?? rec.evidence, 8, CONTENT_W - 20) : [];
+        const actLines = rec.recommended_action ?? rec.action ? wrapPdfLines(fontRegular, `Action: ${rec.recommended_action ?? rec.action}`, 8, CONTENT_W - 20) : [];
+        const boxH = 22 + (probsStr ? 12 : 0) + evLines.length * 10.2 + actLines.length * 10.2 + 8;
+        ensureSpace(boxH + 6);
+
+        page.drawRectangle({ x: MARGIN, y: y - boxH, width: CONTENT_W, height: boxH, color: colSoftBg, borderColor: colBorder, borderWidth: 0.7 });
+        page.drawText(titleTxt, { x: MARGIN + 9, y: y - 14, size: 9.2, font: fontBold, color: colInk });
+        const prioW = fontBold.widthOfTextAtSize(prio, 7) + 10;
+        const prioBg = prio === 'HIGH' ? rgb(0.99, 0.89, 0.89) : prio === 'LOW' ? rgb(0.88, 0.96, 0.92) : rgb(0.99, 0.95, 0.80);
+        const prioFg = prio === 'HIGH' ? rgb(0.60, 0.11, 0.11) : prio === 'LOW' ? rgb(0.06, 0.40, 0.25) : rgb(0.57, 0.35, 0.05);
+        page.drawRectangle({ x: MARGIN + CONTENT_W - prioW - 9, y: y - 17, width: prioW, height: 12, color: prioBg });
+        page.drawText(prio, { x: MARGIN + CONTENT_W - prioW - 4, y: y - 13.5, size: 7, font: fontBold, color: prioFg });
+
+        let cy = y - 26;
+        if (probsStr) {
+          page.drawText(sanitizePdfText(probsStr), { x: MARGIN + 9, y: cy, size: 7.6, font: fontBold, color: colTeal });
+          cy -= 11;
+        }
+        for (const ln of evLines) {
+          page.drawText(ln, { x: MARGIN + 9, y: cy, size: 8, font: fontRegular, color: colInk });
+          cy -= 10.2;
+        }
+        for (const ln of actLines) {
+          page.drawText(ln, { x: MARGIN + 9, y: cy, size: 8, font: fontRegular, color: colTeal });
+          cy -= 10.2;
+        }
+        y -= boxH + 8;
+      }
+    }
+
+    // 6. Student Groups
+    drawSectionTitle('Student Groups');
+    if (norm.clusters.length === 0) {
+      page.drawText('No groups formed at the selected minimum group size.', { x: MARGIN, y: y - 10, size: 8.6, font: fontRegular, color: colMuted });
+      y -= 18;
+    } else {
+      for (const g of norm.clusters) {
+        const prefix = g.cluster_id ? `${g.cluster_id}: ` : '';
+        const gTitle = sanitizePdfText(`${prefix}${String(g.label ?? g.profile_label ?? 'Group')}`);
+        const members = Array.isArray(g.submission_ids ?? g.members) ? (g.submission_ids ?? g.members) : [];
+        const nTxt = `n=${g.size ?? members.length}`;
+        const sumLines = g.summary ? wrapPdfLines(fontRegular, g.summary, 8, CONTENT_W - 20) : [];
+        const tags = [];
+        if (Array.isArray(g.strong_items) && g.strong_items.length) tags.push(`Strong: ${g.strong_items.map((x) => `P${String(x).replace(/^problem\s+/i, '')}`).join(', ')}`);
+        if (Array.isArray(g.developing_items) && g.developing_items.length) tags.push(`Developing: ${g.developing_items.map((x) => `P${String(x).replace(/^problem\s+/i, '')}`).join(', ')}`);
+        if (Array.isArray(g.priority_items) && g.priority_items.length) tags.push(`Priority: ${g.priority_items.map((x) => `P${String(x).replace(/^problem\s+/i, '')}`).join(', ')}`);
+        const tagLines = tags.length ? wrapPdfLines(fontBold, tags.join('  |  '), 7.4, CONTENT_W - 20) : [];
+        const memberNames = members.map((sid) => displayStudentLabel(sid, nameMap).text).join(', ');
+        const memLines = wrapPdfLines(fontRegular, `Students: ${memberNames || '-'}`, 7.8, CONTENT_W - 20);
+        const boxH = 22 + sumLines.length * 10 + tagLines.length * 10 + memLines.length * 10 + 8;
+        ensureSpace(boxH + 6);
+
+        page.drawRectangle({ x: MARGIN, y: y - boxH, width: CONTENT_W, height: boxH, color: rgb(1, 1, 1), borderColor: colBorder, borderWidth: 0.7 });
+        page.drawText(gTitle, { x: MARGIN + 9, y: y - 14, size: 9.2, font: fontBold, color: colInk });
+        page.drawText(sanitizePdfText(nTxt), { x: MARGIN + CONTENT_W - 38, y: y - 14, size: 8, font: fontBold, color: colMuted });
+        let cy = y - 26;
+        for (const ln of sumLines) {
+          page.drawText(ln, { x: MARGIN + 9, y: cy, size: 8, font: fontRegular, color: colInk });
+          cy -= 10;
+        }
+        for (const ln of tagLines) {
+          page.drawText(ln, { x: MARGIN + 9, y: cy, size: 7.4, font: fontBold, color: colTeal });
+          cy -= 10;
+        }
+        for (const ln of memLines) {
+          page.drawText(ln, { x: MARGIN + 9, y: cy, size: 7.8, font: fontRegular, color: colMuted });
+          cy -= 10;
+        }
+        y -= boxH + 8;
+      }
+    }
+
+    // 7. Item-by-Student Heatmap Table
+    if (norm.heatmap && norm.heatmap.student_ids.length > 0 && norm.heatmap.problem_labels.length > 0) {
+      drawSectionTitle('Item-by-Student Heatmap');
+      const hm = norm.heatmap;
+      const pLabels = hm.problem_labels.map((p) => sanitizePdfText(`P${String(p).replace(/^problem\s+/i, '')}`));
+      const maxByProb = hm.problem_labels.map((p) => {
+        const hit = norm.problemSummaries.find((ps) => String(ps.problem_label) === String(p).replace(/^problem\s+/i, ''));
+        return hit ? hit.max_points : 1;
+      });
+      const rows = hm.student_ids.map((sid, idx) => ({
+        sid,
+        disp: displayStudentLabel(sid, nameMap).text,
+        cluster: hm.cluster_ids[idx] !== undefined && hm.cluster_ids[idx] !== null ? String(hm.cluster_ids[idx]) : '-',
+        total: hm.total_scores[idx] !== undefined && hm.total_scores[idx] !== null ? Number(hm.total_scores[idx]) : null,
+        vals: Array.isArray(hm.values[idx]) ? hm.values[idx] : [],
+      }));
+      rows.sort((a, b) => {
+        if (a.cluster !== b.cluster) return a.cluster.localeCompare(b.cluster);
+        return (b.total ?? -1) - (a.total ?? -1);
+      });
+
+      const idColW = showLocalNames ? 116 : 74;
+      const grpColW = 34;
+      const totColW = 38;
+      const probAreaW = Math.max(80, CONTENT_W - idColW - grpColW - totColW);
+      const cellW = probAreaW / pLabels.length;
+      const rowH = 14;
+
+      const drawHeatmapHeader = () => {
+        page.drawRectangle({ x: MARGIN, y: y - rowH, width: CONTENT_W, height: rowH, color: rgb(0.92, 0.94, 0.97) });
+        page.drawText('Student', { x: MARGIN + 4, y: y - 10, size: 7, font: fontBold, color: colInk });
+        page.drawText('Grp', { x: MARGIN + idColW + 3, y: y - 10, size: 7, font: fontBold, color: colInk });
+        page.drawText('Tot', { x: MARGIN + idColW + grpColW + 3, y: y - 10, size: 7, font: fontBold, color: colInk });
+        pLabels.forEach((pl, pi) => {
+          page.drawText(pl, { x: MARGIN + idColW + grpColW + totColW + pi * cellW + 3, y: y - 10, size: 6.6, font: fontBold, color: colInk });
+        });
+        y -= rowH;
+      };
+
+      ensureSpace(rowH * 3);
+      drawHeatmapHeader();
+      for (const r of rows) {
+        if (y - rowH < BOTTOM) {
+          newPage();
+          drawHeatmapHeader();
+        }
+        const safeName = sanitizePdfText(r.disp);
+        const clipped = safeName.length > (showLocalNames ? 21 : 13) ? `${safeName.slice(0, showLocalNames ? 20 : 12)}...` : safeName;
+        page.drawRectangle({ x: MARGIN, y: y - rowH, width: CONTENT_W, height: rowH, color: rgb(1, 1, 1), borderColor: colBorder, borderWidth: 0.3 });
+        page.drawText(clipped, { x: MARGIN + 4, y: y - 10, size: 6.9, font: fontRegular, color: colInk });
+        page.drawText(sanitizePdfText(r.cluster), { x: MARGIN + idColW + 3, y: y - 10, size: 6.9, font: fontRegular, color: colMuted });
+        page.drawText(r.total !== null ? fmtStat(r.total, 1) : '-', { x: MARGIN + idColW + grpColW + 3, y: y - 10, size: 6.9, font: fontBold, color: colInk });
+        pLabels.forEach((_, pi) => {
+          const rawV = r.vals[pi];
+          const cx = MARGIN + idColW + grpColW + totColW + pi * cellW;
+          if (rawV === null || rawV === undefined || !Number.isFinite(Number(rawV))) {
+            page.drawText('-', { x: cx + cellW / 2 - 2, y: y - 10, size: 6.8, font: fontRegular, color: colMuted });
+          } else {
+            const vNum = Number(rawV);
+            const prop = Math.max(0, Math.min(1, vNum / (maxByProb[pi] || 1)));
+            const base = hexToRgbTuple(propToColor(prop), [0.16, 0.62, 0.56]);
+            // Subtle tint blended toward white for readable dark text
+            const tint = base.map((c) => c * 0.32 + 0.68);
+            page.drawRectangle({ x: cx, y: y - rowH, width: cellW, height: rowH, color: rgb(tint[0], tint[1], tint[2]), borderColor: colBorder, borderWidth: 0.25 });
+            const valTxt = fmtStat(vNum, 1);
+            page.drawText(valTxt, { x: cx + 3, y: y - 10, size: 6.6, font: fontRegular, color: colInk });
+          }
+        });
+        y -= rowH;
+      }
+    }
+
+    // Footer page numbers
+    const allPages = pdfDoc.getPages();
+    allPages.forEach((pg, idx) => {
+      const fTxt = sanitizePdfText(`TALLY Privacy Bridge  |  Generated locally in browser RAM  |  Page ${idx + 1} of ${allPages.length}`);
+      pg.drawText(fTxt, { x: MARGIN, y: 20, size: 7.2, font: fontRegular, color: colMuted });
+    });
+
+    const pdfBytes = await pdfDoc.save();
+    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    triggerDownload(url, fileName);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    logModeEvent('local', `Exported ${fileName} (${allPages.length} page${allPages.length === 1 ? '' : 's'}) locally`);
+  } catch (err) {
+    showInlineError(els.sumError, `Could not generate Summary PDF: ${err?.message || 'Unexpected error.'}`);
+  } finally {
+    sumState.isExportingPdf = false;
+    updateSummaryControls();
   }
 }

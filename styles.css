@@ -3917,3 +3917,40 @@ body[data-execution-mode="ai"] .privacy-mode-topbar {
   color: var(--text-muted, #64748b);
   text-align: center;
 }
+
+
+/* ============================================================ */
+/* v37: Bottom Step 4 Download Summary PDF action panel         */
+/* ============================================================ */
+
+.sum-export-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border: 1px solid var(--border-strong, #cbd5e1);
+  background: linear-gradient(135deg, rgba(15, 118, 110, 0.04), rgba(59, 130, 246, 0.03));
+}
+
+.sum-export-copy strong {
+  display: block;
+  font-size: 0.96rem;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.sum-export-copy p {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.sum-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#sum-export-pdf-btn {
+  font-weight: 700;
+}

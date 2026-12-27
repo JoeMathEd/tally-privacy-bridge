@@ -448,3 +448,46 @@ describe('v36 Mastery defaults, first-page grouping & cluster gating', () => {
     assert.equal(disp.hasLocalName, false);
   });
 });
+
+import { sanitizePdfText } from '../js/summary.js';
+
+describe('v37 Class Summary PDF sanitizer & Step 4 layout', () => {
+  it('converts non-WinAnsi Unicode glyphs to safe ASCII equivalents for pdf-lib Helvetica', () => {
+    const raw = 'Ready ≥80% · Almost 50–79% — Not Yet <50% · “Great” work… • Check ✓ → ≤100%';
+    const safe = sanitizePdfText(raw);
+    assert.equal(
+      safe,
+      'Ready >=80% - Almost 50-79% - Not Yet <50% - "Great" work... * Check OK -> <=100%',
+    );
+    assert.equal(/[^\x20-\x7E\xA1-\xFF]/.test(safe), false);
+  });
+
+  it('places #nm-drawer-details right after #sum-triage-card and before Overall Summary inside #panel-summary', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const panelIdx = html.indexOf('id="panel-summary"');
+    const triageIdx = html.indexOf('id="sum-triage-card"');
+    const nmIdx = html.indexOf('id="nm-drawer-details"');
+    const overallIdx = html.indexOf('<h3>Overall Summary</h3>');
+    const pdfBtnIdx = html.indexOf('id="sum-export-pdf-btn"');
+
+    assert.ok(panelIdx > -1 && triageIdx > panelIdx);
+    assert.ok(nmIdx > triageIdx, '#nm-drawer-details must come after #sum-triage-card');
+    assert.ok(overallIdx > nmIdx, 'Overall Summary must come after #nm-drawer-details');
+    assert.ok(pdfBtnIdx > overallIdx, '#sum-export-pdf-btn must sit at the bottom of Step 4 results');
+  });
+  it('places #privacy-mode-pill in the bottom bar of the hero <header>, after the brand block and outside .header-right', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const headerStart = html.indexOf('<header class="site-header">');
+    const headerEnd = html.indexOf('</header>', headerStart);
+    const brandEnd = html.indexOf('class="header-right"', headerStart);
+    const modeBarIdx = html.indexOf('class="header-mode-bar"', headerStart);
+    const pillIdx = html.indexOf('id="privacy-mode-pill"', headerStart);
+    const popoverIdx = html.indexOf('id="privacy-activity-popover"', headerStart);
+    const advDrawerIdx = html.indexOf('id="advanced-drawer"', headerStart);
+
+    assert.ok(headerStart > -1 && headerEnd > headerStart);
+    assert.ok(modeBarIdx > brandEnd && modeBarIdx < advDrawerIdx, '.header-mode-bar must sit below .header-inner/.header-right inside <header>');
+    assert.ok(pillIdx > modeBarIdx && popoverIdx > pillIdx && popoverIdx < advDrawerIdx, '#privacy-mode-pill and popover must be inside .header-mode-bar');
+  });
+
+});

@@ -133,6 +133,7 @@ export const els = {
   sumGenerateBtn: (typeof document !== 'undefined' ? document.getElementById('sum-generate-btn') : null),
   sumCtaCount: (typeof document !== 'undefined' ? document.getElementById('sum-cta-count') : null),
   sumExportBtn: (typeof document !== 'undefined' ? document.getElementById('sum-export-btn') : null),
+  sumExportPdfBtn: (typeof document !== 'undefined' ? document.getElementById('sum-export-pdf-btn') : null),
   sumStatus: (typeof document !== 'undefined' ? document.getElementById('sum-status') : null),
   sumError: (typeof document !== 'undefined' ? document.getElementById('sum-error') : null),
   sumResults: (typeof document !== 'undefined' ? document.getElementById('sum-results') : null),
